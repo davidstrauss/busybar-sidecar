@@ -291,6 +291,12 @@ static void hue_client_on_http_message(
     HueClient* instance,
     struct mg_connection* conn,
     const struct mg_http_message* msg) {
+    // mg_mgr_free() makes Mongoose deliver whatever is buffered as a message
+    // after a failure; that partial body is not wanted.
+    if(instance->is_finished) {
+        return;
+    }
+
     instance->http_status = mg_http_status((struct mg_http_message*)msg);
     furi_string_set_strn(instance->body, msg->body.buf, msg->body.len);
     instance->is_response_complete = true;

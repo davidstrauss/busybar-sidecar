@@ -46,7 +46,7 @@ const char** display_sleep_get_timeout_names(void);
  *
  * @param[in] instance DisplaySleep service instance
  * @param[in] timeout new timeout, must be less than @c DisplaySleepTimeoutMax
- * @note Blocks until the service has queued the request.
+ * @note Blocks until the service has applied and saved the new timeout.
  */
 void display_sleep_set_timeout(DisplaySleep* instance, DisplaySleepTimeout timeout);
 

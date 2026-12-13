@@ -118,8 +118,11 @@ static DisplaySleepAction display_sleep_set_timeout_handler(
     furi_state_set(instance->state, &timeout);
     display_sleep_save_timeout(instance, timeout);
 
-    return display_sleep_tracker_set_timeout(
+    const DisplaySleepAction action = display_sleep_tracker_set_timeout(
         &instance->tracker, display_sleep_timeout_ms[timeout], now_ms);
+
+    api_lock_unlock(message->set_timeout.lock);
+    return action;
 }
 
 static const DisplaySleepMessageHandler display_sleep_message_handlers[] = {
@@ -213,9 +216,10 @@ void display_sleep_set_timeout(DisplaySleep* instance, DisplaySleepTimeout timeo
 
     const DisplaySleepMessage message = {
         .type = DisplaySleepMessageTypeSetTimeout,
-        .set_timeout = {.timeout = timeout},
+        .set_timeout = {.timeout = timeout, .lock = api_lock_alloc_locked()},
     };
     furi_check(furi_message_queue_put(instance->queue, &message, FuriWaitForever) == FuriStatusOk);
+    api_lock_wait_unlock_and_free(message.set_timeout.lock);
 }
 
 FuriState* display_sleep_get_state(const DisplaySleep* instance) {

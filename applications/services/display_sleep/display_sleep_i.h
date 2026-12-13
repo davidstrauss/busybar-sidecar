@@ -1,6 +1,7 @@
 #pragma once
 
 #include <furi.h>
+#include <toolbox/api_lock.h>
 
 #include <back_display/back_display.h>
 #include <busy_timer/busy_timer.h>
@@ -26,6 +27,7 @@ typedef enum {
 
 typedef struct {
     DisplaySleepTimeout timeout;
+    FuriApiLock lock;
 } DisplaySleepMessageSetTimeout;
 
 typedef struct {

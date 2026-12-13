@@ -1,0 +1,9 @@
+App(
+    appid="wiim_cli",
+    name="wiim",
+    targets=["f20", "f21", "f22"],
+    apptype=FlipperAppType.CLICMD,
+    entry_point="wiim_cli_command",
+    # TLS handshake (RSA verify) plus cJSON parsing
+    stack_size=12 * 1024,
+)

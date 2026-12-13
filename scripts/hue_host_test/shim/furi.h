@@ -1,6 +1,7 @@
 /* Host stand-in for the parts of Furi that hue_client.c uses. Not firmware code. */
 #pragma once
 
+#include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -64,3 +65,10 @@ void memmgr_heap_disable_thread_trace(FuriThreadId thread_id);
 
 void* furi_record_open(const char* name);
 void furi_record_close(const char* name);
+
+#define FURI_STRING_FAILURE ((size_t)-1)
+FuriString* furi_string_alloc_set(const FuriString* source);
+void furi_string_printf(FuriString* string, const char* format, ...);
+int furi_string_cmp_str(const FuriString* string, const char* str);
+size_t furi_string_search(const FuriString* string, const FuriString* needle, size_t start);
+void furi_string_set_n(FuriString* string, const FuriString* source, size_t offset, size_t length);

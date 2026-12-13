@@ -215,6 +215,16 @@ void lan_http_fingerprint_to_hex(const LanHttpFingerprint* fingerprint, FuriStri
  */
 bool lan_http_fingerprint_from_hex(const char* hex, LanHttpFingerprint* out);
 
+#define LAN_HTTP_IPV4_SIZE (16) /**< "255.255.255.255" plus terminator. */
+
+/**
+ * @brief Check that a string is a dotted IPv4 address without a port.
+ *
+ * @param[in] host zero-terminated string
+ * @returns @c true if valid and shorter than @ref LAN_HTTP_IPV4_SIZE
+ */
+bool lan_http_is_valid_ipv4(const char* host);
+
 #ifdef __cplusplus
 }
 #endif

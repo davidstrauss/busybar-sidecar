@@ -21,6 +21,7 @@ App(
         "crypto_backup",
         "fetch_cli",
         "hue_cli",
+        "wiim_cli",
         "tar_cli",
         "neofetch",
     ],

@@ -142,6 +142,7 @@
         "utz",
         "fetch",
         "lan_http",
+        "wiim",
         "storage_utils",
         "js_app",
         "xpm",

@@ -29,6 +29,7 @@ path = [
     "lib/formatters/**",
     "lib/js_app/**",
     "lib/lan_http/**",
+    "lib/wiim/**",
     "lib/http/**",
     "lib/lvgl_addons/**",
     "lib/mbedtls_patch/**",

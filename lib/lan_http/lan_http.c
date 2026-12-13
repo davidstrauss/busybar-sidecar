@@ -23,6 +23,11 @@
 #define LAN_HTTP_SHA256_IS_224     (0)
 #define LAN_HTTP_HEX_BASE          (16)
 #define LAN_HTTP_HEX_LETTER_OFFSET (10)
+#define LAN_HTTP_DECIMAL_BASE      (10)
+
+#define LAN_HTTP_IPV4_OCTET_COUNT      (4)
+#define LAN_HTTP_IPV4_OCTET_DIGITS_MAX (3)
+#define LAN_HTTP_IPV4_OCTET_MAX        (255)
 
 typedef enum {
     LanHttpModeBuffered,
@@ -633,6 +638,31 @@ bool lan_http_fingerprint_from_hex(const char* hex, LanHttpFingerprint* out) {
                                        lan_http_hex_digit_value(hex[2 * i + 1]));
         }
         out->is_set = true;
+    }
+
+    return is_valid;
+}
+
+bool lan_http_is_valid_ipv4(const char* host) {
+    furi_check(host);
+
+    bool is_valid = (strlen(host) < LAN_HTTP_IPV4_SIZE);
+    const char* cursor = host;
+
+    for(size_t octet = 0; is_valid && (octet < LAN_HTTP_IPV4_OCTET_COUNT); ++octet) {
+        uint32_t value = 0;
+        size_t digits = 0;
+
+        while(isdigit((unsigned char)*cursor) && (digits < LAN_HTTP_IPV4_OCTET_DIGITS_MAX)) {
+            value = value * LAN_HTTP_DECIMAL_BASE + (uint32_t)(*cursor - '0');
+            ++digits;
+            ++cursor;
+        }
+
+        const char expected_separator = (octet + 1 < LAN_HTTP_IPV4_OCTET_COUNT) ? '.' : '\0';
+        is_valid = (digits > 0) && (value <= LAN_HTTP_IPV4_OCTET_MAX) &&
+                   (*cursor == expected_separator);
+        ++cursor;
     }
 
     return is_valid;

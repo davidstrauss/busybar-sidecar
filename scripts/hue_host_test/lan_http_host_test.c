@@ -1,12 +1,14 @@
 /*
  * Runs the firmware's lib/lan_http on the host against hue_test_server.py:
- * the Hue trust mode (pinned CA + CN), trust on first use, and plain HTTP.
+ * the Hue trust mode (pinned CA + CN), trust on first use, and plain HTTP,
+ * plus the WiiM client and preset list parser on top of it.
  * The CA is the generated test root, not the real Signify roots. Not firmware
  * code.
  *
  * Usage: lan_http_host_test <work_dir> <base_port>
  */
 #include <lan_http/lan_http.h>
+#include <wiim/wiim_client.h>
 
 #include <unistd.h>
 
@@ -17,6 +19,14 @@
 #define TEST_STREAM_MS       (3500UL)
 #define TEST_STREAM_EVENTS   (3)
 #define TEST_PEM_SIZE_MAX    (8192)
+#define TEST_PRESETS_MAX     (8)
+#define TEST_SOAP_KEY_MAPPING                                                              \
+    "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope "                                 \
+    "xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:GetKeyMapping "       \
+    "xmlns:u=\"urn:schemas-wiimu-com:service:PlayQueue:1\"></u:GetKeyMapping></s:Body>"    \
+    "</s:Envelope>"
+#define TEST_SOAP_ACTION_KEY_MAPPING \
+    "SOAPACTION: \"urn:schemas-wiimu-com:service:PlayQueue:1#GetKeyMapping\"\r\n"
 
 typedef enum {
     TestPortHue,
@@ -306,6 +316,109 @@ static void test_plain(TestContext* test) {
         NULL);
 }
 
+typedef struct {
+    uint32_t numbers[TEST_PRESETS_MAX];
+    char names[TEST_PRESETS_MAX][WIIM_PRESETS_NAME_SIZE];
+    size_t count;
+} TestPresets;
+
+static void test_presets_callback(uint32_t number, const char* name, void* context) {
+    TestPresets* presets = context;
+    if(presets->count < TEST_PRESETS_MAX) {
+        presets->numbers[presets->count] = number;
+        snprintf(presets->names[presets->count], WIIM_PRESETS_NAME_SIZE, "%s", name);
+    }
+    ++presets->count;
+}
+
+static void test_wiim_presets(TestContext* test) {
+    const LanHttpRequest request = {
+        .host = test->hosts[TestPortPlain],
+        .security = LanHttpSecurityPlain,
+        .method = "POST",
+        .path = "/upnp/control/PlayQueue1",
+        .headers = TEST_SOAP_ACTION_KEY_MAPPING,
+        .content_type = "text/xml; charset=\"utf-8\"",
+        .body = TEST_SOAP_KEY_MAPPING,
+    };
+    const LanHttpStatus status =
+        lan_http_request(test->client, &request, &test->http_status, test->body, test->error);
+
+    TestPresets presets = {0};
+    uint32_t max_number = 0;
+    const bool is_parsed = (status == LanHttpStatusOk) &&
+                           wiim_presets_parse(
+                               furi_string_get_cstr(test->body),
+                               test_presets_callback,
+                               &presets,
+                               &max_number);
+    char detail[160];
+    snprintf(
+        detail,
+        sizeof(detail),
+        "%zu presets of %u: %u \"%s\", %u \"%s\"",
+        presets.count,
+        max_number,
+        presets.numbers[0],
+        presets.names[0],
+        presets.numbers[1],
+        presets.names[1]);
+    test_report(
+        test,
+        "WiiM: SOAP GetKeyMapping parsed",
+        is_parsed && (max_number == 33) && (presets.count == 2) && (presets.numbers[0] == 1) &&
+            (strcmp(presets.names[0], "Focus & Flow") == 0) && (presets.numbers[1] == 3) &&
+            (strcmp(presets.names[1], "Radio Paradise") == 0),
+        detail);
+
+    uint32_t unused_max = 0;
+    presets.count = 0;
+    test_report(
+        test,
+        "WiiM: parser rejects a body without KeyList",
+        !wiim_presets_parse("<s:Envelope/>", test_presets_callback, &presets, &unused_max) &&
+            (presets.count == 0),
+        "");
+}
+
+static void test_wiim_client(TestContext* test) {
+    WiimClient* client = wiim_client_alloc(test->client, 0);
+    WiimConfig config = {.scheme = WiimSchemeHttps};
+
+    snprintf(config.host, sizeof(config.host), "%s", test->hosts[TestPortTofu]);
+    lan_http_fingerprint_from_hex(test->linkplay_sha256, &config.fingerprint);
+    bool success = wiim_client_preset(client, &config, 3);
+    test_report(test, "WiiM: preset over pinned HTTPS answers OK", success, wiim_client_get_error(client));
+
+    snprintf(config.host, sizeof(config.host), "%s", test->hosts[TestPortTofuOther]);
+    success = wiim_client_preset(client, &config, 3);
+    test_report(
+        test,
+        "WiiM: preset refused on a pin mismatch",
+        !success && strstr(wiim_client_get_error(client), "pinned") != NULL,
+        wiim_client_get_error(client));
+
+    memset(&config.fingerprint, 0, sizeof(config.fingerprint));
+    snprintf(config.host, sizeof(config.host), "%s", test->hosts[TestPortTofu]);
+    success = wiim_client_command(client, &config, "getStatusEx");
+    test_report(
+        test,
+        "WiiM: HTTPS command refused without a pin",
+        !success && strstr(wiim_client_get_error(client), "wiim set") != NULL,
+        wiim_client_get_error(client));
+
+    config.scheme = WiimSchemeHttp;
+    snprintf(config.host, sizeof(config.host), "%s", test->hosts[TestPortPlain]);
+    success = wiim_client_command(client, &config, "getStatusEx");
+    test_report(
+        test,
+        "WiiM: plain HTTP API command",
+        success && strstr(wiim_client_get_body(client), "Test WiiM") != NULL,
+        wiim_client_get_error(client));
+
+    wiim_client_free(client);
+}
+
 int main(int argc, char** argv) {
     if(argc != 3) {
         fprintf(stderr, "usage: %s <work_dir> <base_port>\n", argv[0]);
@@ -334,6 +447,8 @@ int main(int argc, char** argv) {
     test_event_stream(&test);
     test_tofu_modes(&test);
     test_plain(&test);
+    test_wiim_presets(&test);
+    test_wiim_client(&test);
 
     furi_string_free(test.error);
     furi_string_free(test.body);

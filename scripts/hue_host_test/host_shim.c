@@ -240,3 +240,30 @@ const char* furi_string_get_cstr(const FuriString* string) {
 size_t furi_string_size(const FuriString* string) {
     return string->size;
 }
+
+FuriString* furi_string_alloc_set(const FuriString* source) {
+    FuriString* string = furi_string_alloc();
+    host_string_assign(string, source->data, source->size);
+    return string;
+}
+
+void furi_string_printf(FuriString* string, const char* format, ...) {
+    furi_string_reset(string);
+    va_list args;
+    va_start(args, format);
+    host_string_vcat(string, format, args);
+    va_end(args);
+}
+
+int furi_string_cmp_str(const FuriString* string, const char* str) {
+    return strcmp(string->data, str);
+}
+
+size_t furi_string_search(const FuriString* string, const FuriString* needle, size_t start) {
+    const char* found = (start <= string->size) ? strstr(string->data + start, needle->data) : NULL;
+    return (found != NULL) ? (size_t)(found - string->data) : FURI_STRING_FAILURE;
+}
+
+void furi_string_set_n(FuriString* string, const FuriString* source, size_t offset, size_t length) {
+    host_string_assign(string, source->data + offset, length);
+}

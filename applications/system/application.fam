@@ -20,6 +20,7 @@ App(
         "update_cli",
         "crypto_backup",
         "fetch_cli",
+        "hue_cli",
         "tar_cli",
         "neofetch",
     ],

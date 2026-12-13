@@ -1,0 +1,9 @@
+App(
+    appid="hue_cli",
+    name="hue",
+    targets=["f20", "f21", "f22"],
+    apptype=FlipperAppType.CLICMD,
+    entry_point="hue_cli_command",
+    # TLS handshake (ECDSA verify) plus cJSON parsing
+    stack_size=12 * 1024,
+)

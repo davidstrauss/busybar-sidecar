@@ -87,6 +87,7 @@ static BrightnessSettings* brightness_settings_alloc(void) {
     instance->gui = furi_record_open(RECORD_GUI);
     instance->front_display = furi_record_open(RECORD_FRONT_DISPLAY);
     instance->back_display = furi_record_open(RECORD_BACK_DISPLAY);
+    instance->display_sleep = furi_record_open(RECORD_DISPLAY_SLEEP);
 
     instance->model = brightness_model_alloc();
 
@@ -147,6 +148,7 @@ static void brightness_settings_free(BrightnessSettings* instance) {
     furi_record_close(RECORD_DESKTOP);
     furi_record_close(RECORD_GUI);
     furi_record_close(RECORD_FRONT_DISPLAY);
+    furi_record_close(RECORD_DISPLAY_SLEEP);
     furi_record_close(RECORD_BACK_DISPLAY);
     furi_record_close(RECORD_STATUS_LIGHTS);
 

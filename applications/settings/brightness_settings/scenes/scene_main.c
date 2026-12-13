@@ -8,11 +8,13 @@ typedef enum {
     SceneEventModeChanged = AppEventSceneEventsStart,
     SceneEventBrightnessChanged,
     SceneEventDataChangedExternally,
+    SceneEventSleepTimeoutChanged,
 } SceneEvent;
 
 typedef enum {
     VarItemListIdMode,
     VarItemListIdBrightness,
+    VarItemListIdSleepTimeout,
 
     VarItemListIdsCount,
 } VarItemListId;
@@ -28,6 +30,7 @@ typedef struct {
 
     _Atomic BrightnessMode mode;
     _Atomic uint8_t brightness;
+    _Atomic DisplaySleepTimeout sleep_timeout;
 } SettingsSceneBrightness;
 
 static const char* brightness_mode_names[] = {
@@ -71,6 +74,18 @@ static void scene_main_changed_callback(VarItem* item, void* context) {
     brightness_settings_send_custom_event(instance, SceneEventBrightnessChanged);
 }
 
+static void scene_main_sleep_timeout_changed_callback(VarItem* item, void* context) {
+    furi_assert(item);
+    furi_assert(context);
+
+    BrightnessSettings* instance = context;
+    SettingsSceneBrightness* data =
+        scene_manager_get_scene_data(instance->scene_manager, SceneIdMain);
+
+    data->sleep_timeout = var_item_get_value(item);
+    brightness_settings_send_custom_event(instance, SceneEventSleepTimeoutChanged);
+}
+
 static void scene_main_fill_var_item_list(
     BrightnessSettings* instance,
     VarItemListContainer* container,
@@ -102,11 +117,24 @@ static void scene_main_fill_var_item_list(
 
     var_item_set_value(brightness_item, data->brightness);
     container->items[VarItemListIdBrightness] = brightness_item;
+
+    VarItem* sleep_timeout_item = var_item_list_add_selector(
+        container->list,
+        "Back screen off",
+        NULL,
+        display_sleep_get_timeout_names(),
+        DisplaySleepTimeoutMax,
+        (do_set_callbacks) ? scene_main_sleep_timeout_changed_callback : NULL,
+        instance);
+
+    var_item_set_value(sleep_timeout_item, data->sleep_timeout);
+    container->items[VarItemListIdSleepTimeout] = sleep_timeout_item;
 }
 
 static void
     update_var_item_values(const SettingsSceneBrightness* data, VarItemListContainer* container) {
     var_item_set_value(container->items[VarItemListIdMode], data->mode);
+    var_item_set_value(container->items[VarItemListIdSleepTimeout], data->sleep_timeout);
     if(data->mode == BrightnessModeManual) {
         var_item_set_value(container->items[VarItemListIdBrightness], data->brightness);
     } else {
@@ -138,6 +166,8 @@ static void scene_main_on_enter(void* context) {
 
     data->mode = brightness_model_get_mode(instance->model);
     data->brightness = brightness_model_get(instance->model);
+    FuriState* sleep_state = display_sleep_get_state(instance->display_sleep);
+    furi_state_get(sleep_state, &data->sleep_timeout);
 
     with_gui(instance->gui, {
         data->front_container.list = var_item_list_alloc(instance->front_scene_window);
@@ -197,6 +227,11 @@ static bool scene_main_on_event(const SceneManagerEvent* event, void* context) {
 
         case SceneEventBrightnessChanged:
             brightness_model_set(instance->model, data->brightness);
+            consumed = true;
+            break;
+
+        case SceneEventSleepTimeoutChanged:
+            display_sleep_set_timeout(instance->display_sleep, data->sleep_timeout);
             consumed = true;
             break;
 

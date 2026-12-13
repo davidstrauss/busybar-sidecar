@@ -4,6 +4,10 @@
     "dockerfile": "Containerfile"
   },
   "remoteUser": "dev",
+  "hostRequirements": {
+    "cpus": 8,
+    "memory": "16gb"
+  },
   "forwardPorts": [3000],
   "portsAttributes": {
     "3000": {

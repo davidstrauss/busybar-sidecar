@@ -75,6 +75,18 @@ typedef struct {
     } debug;
 } PowerInfo;
 
+/** Lowest charge limit accepted from the user interfaces, in percent */
+#define POWER_CHARGE_LIMIT_MIN  (50)
+/** Highest charge limit, in percent. At this value charging is not restricted */
+#define POWER_CHARGE_LIMIT_MAX  (100)
+/** Granularity of the charge limit in the on-device settings, in percent */
+#define POWER_CHARGE_LIMIT_STEP (5)
+
+typedef struct {
+    uint8_t limit_percent; /**< Persistent charge limit, in percent */
+    bool is_full_once; /**< One-shot override to charge to 100% is active */
+} PowerChargeSettings;
+
 typedef struct {
     uint8_t cap_number;
     uint8_t cc_line;
@@ -99,6 +111,26 @@ bool power_is_battery_ready(Power* power);
 void power_get_info(Power* power, PowerInfo* info);
 void power_charge_enable(Power* power, bool enable);
 void power_set_charge_limit(Power* power, uint32_t limit);
+
+/**
+ * @brief Get the persistent charge limit and the one-shot full charge override.
+ *
+ * @param[in] power pointer to the Power instance
+ * @param[out] settings pointer to the structure to be filled
+ */
+void power_get_charge_settings(Power* power, PowerChargeSettings* settings);
+
+/**
+ * @brief Allow or forbid a single charge up to 100%, ignoring the charge limit.
+ *
+ * The override is not persistent. It clears itself when the charger reports the battery
+ * as full, when USB is unplugged, when the charge limit is changed, or on reboot.
+ *
+ * @param[in] power pointer to the Power instance
+ * @param[in] is_enabled @c true to charge to 100% this once, @c false to cancel the override
+ */
+void power_set_charge_full_once(Power* power, bool is_enabled);
+
 void power_set_charge_current(Power* power, uint32_t current_ma);
 void power_get_pd_info(Power* power, PowerPdInfo* info);
 void power_set_pd_mode(Power* power, uint32_t voltage_mv);

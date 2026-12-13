@@ -720,6 +720,14 @@ static const HttpHandler handlers_api_root[] = {
         .on_request = http_api_power_callback,
     },
     {
+        .uri = "automations",
+        .method = HttpMethodAny,
+        .type = HttpHandlerCustom,
+        .ctx_alloc = http_api_automations_alloc,
+        .ctx_free = http_api_automations_free,
+        .on_request = http_api_automations_callback,
+    },
+    {
         .uri = "audio",
         .method = HttpMethodAny,
         .type = HttpHandlerCustom,

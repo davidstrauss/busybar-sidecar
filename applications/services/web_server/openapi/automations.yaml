@@ -1,0 +1,169 @@
+tags:
+- name: Automations
+  description: Local Philips Hue and WiiM automations driven by the busy timer
+
+paths:
+  /api/automations:
+    get:
+      tags:
+        - Automations
+      summary: Get the automations configuration
+      description: |
+        Get what the device does on busy timer transitions (Hue scene, WiiM
+        action) and the Hue switch mapping. Pair the Hue bridge with the `hue
+        pair` CLI command and set the WiiM with `wiim set` first. Clients can
+        detect support for this feature by checking that this endpoint exists.
+      operationId: getAutomations
+      x-local-only: true
+      responses:
+        "200":
+          description: Information retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutomationsConfig"
+    put:
+      tags:
+        - Automations
+      summary: Update the automations configuration
+      description: |
+        Merge the given properties into the configuration and store it. Every
+        property is optional at every level, but the body must hold at least one
+        property and unknown properties are rejected. Scene and button ids are
+        the lowercase CLIP v2 ids shown by `hue scenes` and `hue events`; an
+        empty string clears them.
+      operationId: setAutomations
+      x-local-only: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AutomationsConfig"
+      responses:
+        "200":
+          description: Configuration stored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: Invalid request data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/automations/status:
+    get:
+      tags:
+        - Automations
+      summary: Get the automations runtime status
+      description: Counters since boot and the state of the Hue and WiiM setup
+      operationId: getAutomationsStatus
+      x-local-only: true
+      responses:
+        "200":
+          description: Information retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutomationsStatus"
+
+schemas:
+  AutomationsTrigger:
+    type: object
+    additionalProperties: false
+    properties:
+      hue_scene:
+        type: string
+        description: Hue scene to recall, empty for none
+        pattern: "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$"
+        example: "3f0c5f5e-1111-4222-8333-944445555666"
+      wiim:
+        type: string
+        description: WiiM action
+        enum: [none, preset, play, pause]
+        default: none
+      wiim_preset:
+        type: integer
+        description: WiiM preset number used when `wiim` is `preset`
+        minimum: 1
+        maximum: 33
+        default: 1
+
+  AutomationsConfig:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      enabled:
+        type: boolean
+        description: Master switch; nothing runs while it is false
+        default: false
+      triggers:
+        type: object
+        additionalProperties: false
+        description: |
+          Actions per busy timer transition. `session_start` fires when the timer
+          leaves idle, before `work`; `work` fires on every work phase including
+          the first; `rest` on every rest phase; `session_end` when the timer
+          returns to idle.
+        properties:
+          session_start:
+            $ref: "#/components/schemas/AutomationsTrigger"
+          work:
+            $ref: "#/components/schemas/AutomationsTrigger"
+          rest:
+            $ref: "#/components/schemas/AutomationsTrigger"
+          session_end:
+            $ref: "#/components/schemas/AutomationsTrigger"
+      hue_switch:
+        type: object
+        additionalProperties: false
+        description: Hue switch button that controls the busy timer over the bridge event stream
+        properties:
+          button_id:
+            type: string
+            description: Hue `button` resource id, empty for none
+            pattern: "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$"
+          event:
+            type: string
+            enum: [initial_press, short_release, long_press, long_release]
+            default: short_release
+          action:
+            type: string
+            description: Busy timer action; `none` keeps the event stream closed
+            enum: [none, start, stop, start_stop, pause_resume]
+            default: none
+
+  AutomationsStatus:
+    type: object
+    properties:
+      hue_paired:
+        type: boolean
+        description: A Hue bridge is paired (`hue pair`)
+      wiim_configured:
+        type: boolean
+        description: A WiiM is set (`wiim set`)
+      worker_running:
+        type: boolean
+        description: The network worker runs because something is configured
+      hue_stream_connected:
+        type: boolean
+        description: The Hue event stream is open
+      actions_ok:
+        type: integer
+        description: Device requests that succeeded since boot
+      actions_failed:
+        type: integer
+        description: Device requests that failed since boot
+      actions_skipped:
+        type: integer
+        description: Device requests skipped since boot (device cooling down after a failure, not set up, or queue full)
+      switch_presses:
+        type: integer
+        description: Matching Hue switch events acted on since boot
+      last_error:
+        type: string
+        description: Last failure, empty if none

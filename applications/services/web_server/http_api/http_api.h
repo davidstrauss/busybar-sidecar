@@ -84,6 +84,16 @@ bool http_api_power_callback(
     struct mg_http_message* msg,
     void* ctx);
 
+// Automations
+void* http_api_automations_alloc(void);
+void http_api_automations_free(void* ctx);
+bool http_api_automations_callback(
+    FuriString* path,
+    HttpMethod method,
+    struct mg_connection* conn,
+    struct mg_http_message* msg,
+    void* ctx);
+
 // Audio
 void* http_api_audio_alloc(void);
 void http_api_audio_free(void* ctx);

@@ -59,6 +59,18 @@ static const MqttHttpProxyBlocklistEntry mqtt_http_proxy_blocklist[] = {
         .name = "apps/install",
         .id = MqttHttpProxyMethodIdPost,
     },
+    {
+        .name = "automations",
+        .id = MqttHttpProxyMethodIdGet,
+    },
+    {
+        .name = "automations",
+        .id = MqttHttpProxyMethodIdPut,
+    },
+    {
+        .name = "automations/status",
+        .id = MqttHttpProxyMethodIdGet,
+    },
 };
 
 static MqttHttpProxyMethodId mqtt_http_proxy_get_method_id_by_name(const struct mg_str name) {

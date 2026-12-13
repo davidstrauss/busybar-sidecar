@@ -1,0 +1,19 @@
+{
+  "name": "busybar-firmware",
+  "build": {
+    "dockerfile": "Containerfile"
+  },
+  "remoteUser": "dev",
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": {
+      "label": "Web UI dev server",
+      "protocol": "http"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["task.vscode-task"]
+    }
+  }
+}

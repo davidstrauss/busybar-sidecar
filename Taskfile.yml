@@ -1,0 +1,84 @@
+version: '3'
+
+# fbt normally runs `git submodule update` first; the submodules are already
+# checked out here, so skip the sync (it would need network access to GitHub).
+env:
+  FBT_NO_SYNC: '1'
+
+tasks:
+  build:
+    desc: Build the firmware for both MCUs (U5 + Si917)
+    cmds:
+      - ./fbt
+
+  build:u5:
+    desc: Build the main (STM32U595) firmware only
+    cmds:
+      - ./fbt TARGET_HW=22
+
+  build:si917:
+    desc: Build the wireless (Si917) firmware only
+    cmds:
+      - ./fbt TARGET_HW=65
+
+  build:unit-tests:
+    desc: Build the firmware with the on-device unit test app set
+    cmds:
+      - ./fbt FIRMWARE_APP_SET=unit_tests
+
+  dist:
+    desc: Build and publish the binaries to dist/
+    cmds:
+      - ./fbt dist
+
+  format:
+    desc: Reformat C/C++ sources with clang-format
+    cmds:
+      - ./fbt format
+
+  lint:
+    desc: Check C/C++ formatting without changing files
+    cmds:
+      - ./fbt lint
+
+  flash:usb:
+    desc: Build and install firmware + resources over USB (device at 10.0.4.20)
+    cmds:
+      - ./fbt flash_usb
+
+  resources:upload:
+    desc: Build and upload the U5 resources over USB
+    cmds:
+      - ./fbt resources_upload
+
+  docs:
+    desc: Generate the Doxygen documentation
+    cmds:
+      - ./fbt doxygen
+
+  frontend:install:
+    desc: Install the Web UI's dependencies
+    dir: assets/frontend
+    cmds:
+      - pnpm install --frozen-lockfile
+
+  frontend:build:
+    desc: Build the Web UI bundle
+    dir: assets/frontend
+    cmds:
+      - pnpm run build/ci
+
+  frontend:lint:
+    desc: Lint the Web UI
+    dir: assets/frontend
+    cmds:
+      - pnpm run lint
+
+  frontend:dev:
+    desc: Run the Web UI dev server
+    dir: assets/frontend
+    env:
+      PORT: 3000
+      HOST: 0.0.0.0
+    cmds:
+      - pnpm dev

@@ -107,6 +107,9 @@ from .ble import (
     BleStatusResponse,
 )
 
+# Power API
+from .power import ChargingSettings, PowerAPI
+
 # Settings API
 from .settings import (
     AccessResponse,
@@ -224,6 +227,8 @@ __all__ = [
     "BleAPI",
     "BleStatusResponse",
     "SettingsAPI",
+    "PowerAPI",
+    "ChargingSettings",
     "NameResponse",
     "AccessResponse",
     "StoredAccessToken",

@@ -1,0 +1,15 @@
+App(
+    appid="display_sleep",
+    name="DisplaySleepSrv",
+    apptype=FlipperAppType.SERVICE,
+    entry_point="display_sleep_srv",
+    stack_size=1.5 * 1024,
+    order=200,
+    targets=["f20", "f21", "f22"],
+    requires=["storage", "input", "back_display", "busy_timer"],
+    sources=[
+        "display_sleep.c",
+        "display_sleep_tracker.c",
+        "settings/interface_v1.c",
+    ],
+)

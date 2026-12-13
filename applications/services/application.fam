@@ -61,6 +61,7 @@ App(
         "state_publisher",
         "discovery",
         "low_power",
+        "display_sleep",
         "api_tokens",
         "js_runner",
         "ca_storage",

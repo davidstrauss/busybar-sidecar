@@ -11,6 +11,7 @@
 #include <front_display/front_display.h>
 #include <back_display/back_display.h>
 #include <status_lights/status_lights.h>
+#include <display_sleep/display_sleep.h>
 
 #include <gui/scene_manager.h>
 #include <gui/modules/nav_bar.h>
@@ -44,6 +45,7 @@ typedef struct {
     Gui* gui;
     FrontDisplaySrv* front_display;
     BackDisplaySrv* back_display;
+    DisplaySleep* display_sleep;
 
     Widget* front_scene_window;
 

@@ -141,6 +141,7 @@
         "anim_file",
         "utz",
         "fetch",
+        "lan_http",
         "storage_utils",
         "js_app",
         "xpm",

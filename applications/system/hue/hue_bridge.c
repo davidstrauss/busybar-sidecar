@@ -1,4 +1,5 @@
 #include "hue_bridge.h"
+#include "hue_root_ca.h"
 
 #include <furi.h>
 #include <storage/storage.h>
@@ -24,6 +25,9 @@
 #define HUE_BRIDGE_IPV4_OCTET_MAX        (255)
 
 #define HUE_BRIDGE_UUID_LEN (36)
+
+#define HUE_BRIDGE_HEADER_APP_KEY "hue-application-key"
+#define HUE_BRIDGE_ACCEPT         "application/json"
 
 static bool hue_bridge_is_uuid_dash_position(size_t index) {
     return (index == 8) || (index == 13) || (index == 18) || (index == 23);
@@ -282,6 +286,29 @@ bool hue_bridge_save(const HueBridge* bridge) {
     cJSON_free(data);
 
     return success;
+}
+
+void hue_bridge_prepare_request(
+    const HueBridge* bridge,
+    bool is_authenticated,
+    FuriString* headers,
+    LanHttpRequest* out) {
+    furi_check(bridge);
+    furi_check(headers);
+    furi_check(out);
+
+    memset(out, 0, sizeof(LanHttpRequest));
+    out->host = bridge->host;
+    out->security = LanHttpSecurityPinnedCa;
+    out->ca_pem = hue_root_ca_pem;
+    out->expected_cn = (bridge->bridge_id[0] != '\0') ? bridge->bridge_id : NULL;
+    out->accept = HUE_BRIDGE_ACCEPT;
+
+    furi_string_reset(headers);
+    if(is_authenticated) {
+        furi_string_printf(headers, HUE_BRIDGE_HEADER_APP_KEY ": %s\r\n", bridge->app_key);
+        out->headers = furi_string_get_cstr(headers);
+    }
 }
 
 bool hue_bridge_remove(void) {

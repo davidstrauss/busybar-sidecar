@@ -36,6 +36,7 @@ for libname in [
     "utz",
     "proto",
     "fetch",
+    "lan_http",
     "storage_utils",
     "js_app",
     "xpm",

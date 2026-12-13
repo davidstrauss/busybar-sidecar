@@ -1,16 +1,27 @@
 #!/usr/bin/env python3
-"""Fake Hue bridge for the host test of applications/system/hue/hue_client.c.
+"""Fake LAN devices for the host test of lib/lan_http and its users.
 
 Generates a throwaway PKI shaped like a Hue bridge's (EC P-256 root named like
-Signify's "root-bridge", leaf CN = upper-case bridge id, no subjectAltName),
-writes the test root as a C file defining hue_root_ca_pem, then serves HTTPS on
-three ports: the real-looking bridge, the same CN under a foreign root, and a
-TLS 1.2-only bridge. Requires the 'cryptography' package.
+Signify's "root-bridge", leaf CN = upper-case bridge id, no subjectAltName) and
+two self-signed RSA certificates shaped like the one every WiiM / LinkPlay unit
+shares (CN=www.linkplay.com). Writes the Hue test root to root.pem and the
+SHA-256 of the LinkPlay-like certificate to linkplay.sha256, then serves on
+consecutive ports from <base_port>:
 
-Usage: hue_test_server.py <out_dir> <good_port> <foreign_port> <tls12_port>
+  +0  Hue bridge                       +4  TOFU: a different self-signed cert
+  +1  same CN under a foreign root     +5  TOFU: LinkPlay-like, TLS 1.2 only
+  +2  Hue bridge, TLS 1.2 only         +6  plain HTTP (LinkPlay API and UPnP)
+  +3  TOFU: LinkPlay-like cert
+
+Any request that reaches port +4 creates <out_dir>/mismatch_hit, so the test
+can check that a pin mismatch sends nothing. Requires 'cryptography'.
+
+Usage: hue_test_server.py <out_dir> <base_port>
 """
 
 import datetime
+import hashlib
+import html
 import http.server
 import json
 import ssl
@@ -21,11 +32,23 @@ from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 BRIDGE_ID = "001788FFFE123456"
 APP_KEY = "testkey-0123456789abcdefghijklmnopqrstuv"
+SOAP_PLAY_QUEUE = '"urn:schemas-wiimu-com:service:PlayQueue:1#GetKeyMapping"'
+
+KEY_LIST = (
+    '<?xml version="1.0"?><KeyList><ListName>KeyMappingQueue</ListName>'
+    "<MaxNumber>33</MaxNumber><Key0/>"
+    "<Key1><Name>Focus &amp; Flow</Name><Url>https://example/1</Url>"
+    "<Metadata>&lt;DIDL-Lite&gt;&lt;Name&gt;not a key&lt;/Name&gt;&lt;/DIDL-Lite&gt;</Metadata>"
+    "<Source>YouTubeMusic</Source></Key1>"
+    "<Key2><Name></Name></Key2>"
+    "<Key3><Name>Radio Paradise</Name><Source>TuneIn</Source></Key3>"
+    "</KeyList>"
+)
 
 
 def name(org: str, cn: str) -> x509.Name:
@@ -38,18 +61,22 @@ def name(org: str, cn: str) -> x509.Name:
     )
 
 
+def validity(builder):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    return builder.not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(
+        now + datetime.timedelta(days=3650)
+    )
+
+
 def make_root():
     key = ec.generate_private_key(ec.SECP256R1())
     subject = name("Philips Hue", "root-bridge")
-    now = datetime.datetime.now(datetime.timezone.utc)
-    cert = (
+    builder = (
         x509.CertificateBuilder()
         .subject_name(subject)
         .issuer_name(subject)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(now - datetime.timedelta(days=1))
-        .not_valid_after(now + datetime.timedelta(days=3650))
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
         .add_extension(
             x509.KeyUsage(
@@ -65,27 +92,40 @@ def make_root():
             ),
             critical=True,
         )
-        .sign(key, hashes.SHA256())
     )
-    return key, cert
+    return key, validity(builder).sign(key, hashes.SHA256())
 
 
 def make_leaf(root_key, root_cert):
     key = ec.generate_private_key(ec.SECP256R1())
-    now = datetime.datetime.now(datetime.timezone.utc)
-    cert = (
+    builder = (
         x509.CertificateBuilder()
         .subject_name(name("Philips Hue", BRIDGE_ID))
         .issuer_name(root_cert.subject)
         .public_key(key.public_key())
         .serial_number(int(BRIDGE_ID, 16))
-        .not_valid_before(now - datetime.timedelta(days=1))
-        .not_valid_after(now + datetime.timedelta(days=3650))
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-        .sign(root_key, hashes.SHA256())
     )
-    return key, cert
+    return key, validity(builder).sign(root_key, hashes.SHA256())
+
+
+def make_self_signed(org: str):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name(
+        [
+            x509.NameAttribute(NameOID.ORGANIZATION_NAME, org),
+            x509.NameAttribute(NameOID.COMMON_NAME, "www.linkplay.com"),
+        ]
+    )
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+    )
+    return key, validity(builder).sign(key, hashes.SHA256())
 
 
 def write_pair(out_dir: Path, stem: str, key, cert) -> tuple[Path, Path]:
@@ -102,27 +142,23 @@ def write_pair(out_dir: Path, stem: str, key, cert) -> tuple[Path, Path]:
     return cert_path, key_path
 
 
-def write_root_c(out_dir: Path, root_cert) -> None:
-    pem = root_cert.public_bytes(serialization.Encoding.PEM).decode()
-    lines = "".join(f'    "{line}\\n"\n' for line in pem.strip().splitlines())
-    (out_dir / "test_root_ca.c").write_text(
-        '#include "hue_root_ca.h"\n\nconst char hue_root_ca_pem[] =\n' + lines + "    ;\n"
-    )
-
-
-class BridgeHandler(http.server.BaseHTTPRequestHandler):
+class DeviceHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    out_dir: Path = Path(".")
+    is_mismatch_port = False
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[server] " + (fmt % args) + "\n")
 
-    def send_json(self, status: int, payload) -> None:
-        body = json.dumps(payload).encode()
+    def send_body(self, status: int, body: bytes, content_type: str) -> None:
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def send_json(self, status: int, payload) -> None:
+        self.send_body(status, json.dumps(payload).encode(), "application/json")
 
     def read_body(self) -> bytes:
         return self.rfile.read(int(self.headers.get("Content-Length", "0")))
@@ -130,8 +166,19 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
     def has_key(self) -> bool:
         return self.headers.get("hue-application-key") == APP_KEY
 
+    def note_hit(self) -> bool:
+        if self.is_mismatch_port:
+            (self.out_dir / "mismatch_hit").write_text(self.path)
+        return self.is_mismatch_port
+
     def do_GET(self):
-        if self.path == "/api/0/config":
+        if self.note_hit():
+            self.send_body(200, b"OK", "text/plain")
+        elif self.path == "/httpapi.asp?command=getStatusEx":
+            self.send_json(200, {"DeviceName": "Test WiiM", "security": "https/2.0", "preset_key": "12"})
+        elif self.path == "/httpapi.asp?command=MCUKeyShortClick:3":
+            self.send_body(200, b"OK", "text/plain")
+        elif self.path == "/api/0/config":
             self.send_json(200, {"name": "Test bridge", "bridgeid": BRIDGE_ID, "swversion": "1"})
         elif self.path == "/big":
             self.send_json(200, {"data": "x" * (100 * 1024)})
@@ -143,16 +190,39 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
             self.send_json(403, {"errors": [{"description": "unauthorized user"}], "data": []})
 
     def do_POST(self):
-        body = json.loads(self.read_body() or b"{}")
-        if self.path == "/api" and body.get("devicetype") == "busybar#sidecar":
-            self.send_json(200, [{"success": {"username": APP_KEY, "clientkey": "0" * 32}}])
+        raw = self.read_body()
+        if self.note_hit():
+            self.send_body(200, b"OK", "text/plain")
+        elif self.path == "/upnp/control/PlayQueue1":
+            self.answer_soap(raw)
         else:
-            self.send_json(400, [{"error": {"type": 2, "description": "bad body"}}])
+            body = json.loads(raw or b"{}")
+            if self.path == "/api" and body.get("devicetype") == "busybar#sidecar":
+                self.send_json(200, [{"success": {"username": APP_KEY, "clientkey": "0" * 32}}])
+            else:
+                self.send_json(400, [{"error": {"type": 2, "description": "bad body"}}])
 
     def do_PUT(self):
         self.read_body()
         status = 200 if self.has_key() else 403
         self.send_json(status, {"errors": [], "data": [{"rid": "x", "rtype": "light"}]})
+
+    def answer_soap(self, raw: bytes) -> None:
+        is_valid = (
+            self.headers.get("SOAPACTION") == SOAP_PLAY_QUEUE
+            and self.headers.get("Content-Type", "").startswith("text/xml")
+            and b"<u:GetKeyMapping" in raw
+        )
+        if not is_valid:
+            self.send_body(500, b"bad soap", "text/plain")
+            return
+        envelope = (
+            '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">'
+            '<s:Body><u:GetKeyMappingResponse xmlns:u="urn:schemas-wiimu-com:service:PlayQueue:1">'
+            f"<QueueContext>{html.escape(KEY_LIST, quote=False)}</QueueContext>"
+            "</u:GetKeyMappingResponse></s:Body></s:Envelope>"
+        )
+        self.send_body(200, envelope.encode(), 'text/xml; charset="utf-8"')
 
     def write_chunk(self, text: str) -> None:
         data = text.encode()
@@ -186,32 +256,44 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         self.close_connection = True
 
 
-def serve(port: int, cert: Path, key: Path, tls12_only: bool) -> None:
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(cert, key)
-    if tls12_only:
-        context.maximum_version = ssl.TLSVersion.TLSv1_2
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), BridgeHandler)
-    server.socket = context.wrap_socket(server.socket, server_side=True)
+def serve(port: int, out_dir: Path, cert=None, key=None, tls12_only=False, is_mismatch=False):
+    handler = type(
+        "Handler", (DeviceHandler,), {"out_dir": out_dir, "is_mismatch_port": is_mismatch}
+    )
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    if cert is not None:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        if tls12_only:
+            context.maximum_version = ssl.TLSVersion.TLSv1_2
+        server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
 def main() -> None:
     out_dir = Path(sys.argv[1])
-    good_port, foreign_port, tls12_port = (int(p) for p in sys.argv[2:5])
+    base_port = int(sys.argv[2])
     out_dir.mkdir(parents=True, exist_ok=True)
 
     root_key, root_cert = make_root()
-    leaf_cert, leaf_key = write_pair(out_dir, "bridge", *make_leaf(root_key, root_cert))
+    leaf = write_pair(out_dir, "bridge", *make_leaf(root_key, root_cert))
     foreign_root_key, foreign_root_cert = make_root()
-    foreign_cert, foreign_key = write_pair(
-        out_dir, "foreign", *make_leaf(foreign_root_key, foreign_root_cert)
-    )
-    write_root_c(out_dir, root_cert)
+    foreign = write_pair(out_dir, "foreign", *make_leaf(foreign_root_key, foreign_root_cert))
+    linkplay_key, linkplay_cert = make_self_signed("linkplay")
+    linkplay = write_pair(out_dir, "linkplay", linkplay_key, linkplay_cert)
+    other = write_pair(out_dir, "other", *make_self_signed("impostor"))
 
-    serve(good_port, leaf_cert, leaf_key, tls12_only=False)
-    serve(foreign_port, foreign_cert, foreign_key, tls12_only=False)
-    serve(tls12_port, leaf_cert, leaf_key, tls12_only=True)
+    (out_dir / "root.pem").write_bytes(root_cert.public_bytes(serialization.Encoding.PEM))
+    der = linkplay_cert.public_bytes(serialization.Encoding.DER)
+    (out_dir / "linkplay.sha256").write_text(hashlib.sha256(der).hexdigest())
+
+    serve(base_port + 0, out_dir, *leaf)
+    serve(base_port + 1, out_dir, *foreign)
+    serve(base_port + 2, out_dir, *leaf, tls12_only=True)
+    serve(base_port + 3, out_dir, *linkplay)
+    serve(base_port + 4, out_dir, *other, is_mismatch=True)
+    serve(base_port + 5, out_dir, *linkplay, tls12_only=True)
+    serve(base_port + 6, out_dir)
     (out_dir / "ready").write_text("ready\n")
 
     while True:

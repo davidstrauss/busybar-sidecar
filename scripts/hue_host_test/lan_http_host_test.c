@@ -1,0 +1,344 @@
+/*
+ * Runs the firmware's lib/lan_http on the host against hue_test_server.py:
+ * the Hue trust mode (pinned CA + CN), trust on first use, and plain HTTP.
+ * The CA is the generated test root, not the real Signify roots. Not firmware
+ * code.
+ *
+ * Usage: lan_http_host_test <work_dir> <base_port>
+ */
+#include <lan_http/lan_http.h>
+
+#include <unistd.h>
+
+#define TEST_HOST            "127.0.0.1"
+#define TEST_BRIDGE_ID       "001788fffe123456"
+#define TEST_OTHER_BRIDGE_ID "001788fffe654321"
+#define TEST_APP_KEY_HEADER  "hue-application-key: testkey-0123456789abcdefghijklmnopqrstuv\r\n"
+#define TEST_STREAM_MS       (3500UL)
+#define TEST_STREAM_EVENTS   (3)
+#define TEST_PEM_SIZE_MAX    (8192)
+
+typedef enum {
+    TestPortHue,
+    TestPortForeignRoot,
+    TestPortHueTls12,
+    TestPortTofu,
+    TestPortTofuOther,
+    TestPortTofuTls12,
+    TestPortPlain,
+    TestPortMax,
+} TestPort;
+
+typedef struct {
+    size_t data_lines;
+    char line[4096];
+    size_t line_len;
+} TestStream;
+
+typedef struct {
+    const char* work_dir;
+    char hosts[TestPortMax][32];
+    char ca_pem[TEST_PEM_SIZE_MAX];
+    char linkplay_sha256[80];
+    LanHttp* client;
+    FuriString* body;
+    FuriString* error;
+    int http_status;
+} TestContext;
+
+static int test_failures;
+
+static void test_report(const TestContext* test, const char* name, bool is_passed, const char* detail) {
+    const LanHttpHeapStats* stats = lan_http_get_heap_stats(test->client);
+    printf(
+        "%s %-48s heap peak %6zu B  %s\n",
+        is_passed ? "PASS" : "FAIL",
+        name,
+        stats->thread_peak,
+        detail ? detail : furi_string_get_cstr(test->error));
+    if(!is_passed) {
+        ++test_failures;
+    }
+}
+
+static bool test_read_file(const char* dir, const char* name, char* out, size_t out_size) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    FILE* file = fopen(path, "rb");
+    if(file == NULL) {
+        return false;
+    }
+    const size_t size = fread(out, 1, out_size - 1, file);
+    out[size] = '\0';
+    fclose(file);
+    return size > 0;
+}
+
+static bool test_file_exists(const char* dir, const char* name) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    return access(path, F_OK) == 0;
+}
+
+static LanHttpStatus test_hue(
+    TestContext* test,
+    TestPort port,
+    const char* bridge_id,
+    const char* method,
+    const char* path,
+    const char* body) {
+    const LanHttpRequest request = {
+        .host = test->hosts[port],
+        .security = LanHttpSecurityPinnedCa,
+        .ca_pem = test->ca_pem,
+        .expected_cn = bridge_id,
+        .headers = TEST_APP_KEY_HEADER,
+        .method = method,
+        .path = path,
+        .body = body,
+    };
+    return lan_http_request(test->client, &request, &test->http_status, test->body, test->error);
+}
+
+static LanHttpStatus
+    test_tofu(TestContext* test, TestPort port, LanHttpFingerprint* pin, const char* path) {
+    const LanHttpRequest request = {
+        .host = test->hosts[port],
+        .security = LanHttpSecurityTofu,
+        .fingerprint = pin,
+        .method = "GET",
+        .path = path,
+    };
+    return lan_http_request(test->client, &request, &test->http_status, test->body, test->error);
+}
+
+static bool test_body_has(const TestContext* test, const char* needle) {
+    return strstr(furi_string_get_cstr(test->body), needle) != NULL;
+}
+
+static bool test_error_has(const TestContext* test, const char* needle) {
+    return strstr(furi_string_get_cstr(test->error), needle) != NULL;
+}
+
+static void test_stream_callback(const char* data, size_t data_size, void* context) {
+    TestStream* stream = context;
+    for(size_t i = 0; i < data_size; ++i) {
+        if(data[i] == '\n') {
+            stream->line[stream->line_len] = '\0';
+            if(strncmp(stream->line, "data:", 5) == 0) {
+                ++stream->data_lines;
+            }
+            stream->line_len = 0;
+        } else if(stream->line_len + 1 < sizeof(stream->line)) {
+            stream->line[stream->line_len++] = data[i];
+        }
+    }
+}
+
+static void test_pinned_ca(TestContext* test) {
+    LanHttpStatus status = test_hue(test, TestPortHue, NULL, "GET", "/api/0/config", NULL);
+    test_report(
+        test,
+        "Hue: chain-only GET /api/0/config",
+        status == LanHttpStatusOk && test->http_status == 200 &&
+            test_body_has(test, "001788FFFE123456"),
+        NULL);
+
+    status = test_hue(
+        test,
+        TestPortHue,
+        TEST_BRIDGE_ID,
+        "POST",
+        "/api",
+        "{\"devicetype\":\"busybar#sidecar\",\"generateclientkey\":true}");
+    test_report(
+        test,
+        "Hue: CN-pinned POST /api (pairing)",
+        status == LanHttpStatusOk && test_body_has(test, "username"),
+        NULL);
+
+    status = test_hue(
+        test,
+        TestPortHue,
+        TEST_BRIDGE_ID,
+        "PUT",
+        "/clip/v2/resource/light/3f0c5f5e-1111-4222-8333-944445555666",
+        "{\"on\":{\"on\":true}}");
+    test_report(
+        test,
+        "Hue: CN-pinned PUT light with app key header",
+        status == LanHttpStatusOk && test->http_status == 200,
+        NULL);
+
+    status =
+        test_hue(test, TestPortHue, TEST_OTHER_BRIDGE_ID, "GET", "/clip/v2/resource/light", NULL);
+    test_report(
+        test,
+        "Hue: rejects a different bridge id (CN)",
+        status == LanHttpStatusErrorConnection && test_error_has(test, "CN mismatch"),
+        NULL);
+
+    status = test_hue(test, TestPortForeignRoot, NULL, "GET", "/api/0/config", NULL);
+    test_report(
+        test,
+        "Hue: rejects a cert from another root",
+        status == LanHttpStatusErrorConnection && test_error_has(test, "not signed by a trusted CA"),
+        NULL);
+
+    status =
+        test_hue(test, TestPortHueTls12, TEST_BRIDGE_ID, "GET", "/clip/v2/resource/scene", NULL);
+    test_report(
+        test,
+        "Hue: TLS 1.2-only server, CN pinned",
+        status == LanHttpStatusOk && test->http_status == 200,
+        NULL);
+
+    status = test_hue(test, TestPortHue, TEST_BRIDGE_ID, "GET", "/big", NULL);
+    test_report(
+        test,
+        "rejects a response over the size limit",
+        status == LanHttpStatusErrorTooLarge && furi_string_size(test->body) == 0,
+        NULL);
+}
+
+static void test_event_stream(TestContext* test) {
+    TestStream stream = {0};
+    const LanHttpRequest request = {
+        .host = test->hosts[TestPortHue],
+        .security = LanHttpSecurityPinnedCa,
+        .ca_pem = test->ca_pem,
+        .expected_cn = TEST_BRIDGE_ID,
+        .headers = TEST_APP_KEY_HEADER,
+        .method = "GET",
+        .path = "/eventstream/clip/v2",
+    };
+    const LanHttpStatus status = lan_http_stream(
+        test->client,
+        &request,
+        TEST_STREAM_MS,
+        test_stream_callback,
+        &stream,
+        &test->http_status,
+        test->error);
+    char detail[64];
+    snprintf(detail, sizeof(detail), "%zu data lines", stream.data_lines);
+    test_report(
+        test,
+        "Hue: event stream stays open (chunked SSE)",
+        status == LanHttpStatusOk && stream.data_lines >= TEST_STREAM_EVENTS,
+        detail);
+}
+
+static void test_tofu_modes(TestContext* test) {
+    LanHttpFingerprint pin = {0};
+    FuriString* hex = furi_string_alloc();
+
+    LanHttpStatus status = test_tofu(test, TestPortTofu, &pin, "/httpapi.asp?command=getStatusEx");
+    lan_http_fingerprint_to_hex(&pin, hex);
+    test_report(
+        test,
+        "TOFU: first use records the cert SHA-256",
+        status == LanHttpStatusOk && pin.is_set && test_body_has(test, "Test WiiM") &&
+            strcmp(furi_string_get_cstr(hex), test->linkplay_sha256) == 0,
+        furi_string_get_cstr(hex));
+
+    status = test_tofu(test, TestPortTofu, &pin, "/httpapi.asp?command=MCUKeyShortClick:3");
+    test_report(
+        test,
+        "TOFU: pinned cert accepted",
+        status == LanHttpStatusOk && strcmp(furi_string_get_cstr(test->body), "OK") == 0,
+        NULL);
+
+    status = test_tofu(test, TestPortTofuTls12, &pin, "/httpapi.asp?command=getStatusEx");
+    test_report(
+        test, "TOFU: pinned cert accepted over TLS 1.2", status == LanHttpStatusOk, NULL);
+
+    const LanHttpFingerprint pinned = pin;
+    status = test_tofu(test, TestPortTofuOther, &pin, "/httpapi.asp?command=MCUKeyShortClick:1");
+    test_report(
+        test,
+        "TOFU: other cert rejected, nothing sent",
+        status == LanHttpStatusErrorPinMismatch && !test_file_exists(test->work_dir, "mismatch_hit") &&
+            memcmp(&pin, &pinned, sizeof(pin)) == 0,
+        NULL);
+
+    LanHttpFingerprint parsed = {0};
+    const bool is_parsed = lan_http_fingerprint_from_hex(test->linkplay_sha256, &parsed);
+    test_report(
+        test,
+        "TOFU: fingerprint hex round trip",
+        is_parsed && memcmp(&parsed, &pinned, sizeof(parsed)) == 0 &&
+            !lan_http_fingerprint_from_hex("abc", &parsed),
+        "");
+
+    furi_string_free(hex);
+}
+
+static void test_plain(TestContext* test) {
+    const LanHttpRequest request = {
+        .host = test->hosts[TestPortPlain],
+        .security = LanHttpSecurityPlain,
+        .method = "GET",
+        .path = "/httpapi.asp?command=getStatusEx",
+    };
+    const LanHttpStatus status =
+        lan_http_request(test->client, &request, &test->http_status, test->body, test->error);
+    test_report(
+        test,
+        "plain HTTP GET",
+        status == LanHttpStatusOk && test->http_status == 200 && test_body_has(test, "Test WiiM"),
+        NULL);
+
+    const LanHttpRequest refused = {
+        .host = TEST_HOST ":1",
+        .security = LanHttpSecurityPlain,
+        .method = "GET",
+        .path = "/",
+        .timeout_ms = 2000,
+    };
+    const LanHttpStatus refused_status =
+        lan_http_request(test->client, &refused, &test->http_status, test->body, test->error);
+    test_report(
+        test,
+        "plain HTTP to a closed port fails",
+        refused_status == LanHttpStatusErrorConnection ||
+            refused_status == LanHttpStatusErrorTimeout,
+        NULL);
+}
+
+int main(int argc, char** argv) {
+    if(argc != 3) {
+        fprintf(stderr, "usage: %s <work_dir> <base_port>\n", argv[0]);
+        return 2;
+    }
+
+    static TestContext test;
+    test.work_dir = argv[1];
+    const int base_port = atoi(argv[2]);
+    for(int i = 0; i < TestPortMax; ++i) {
+        snprintf(test.hosts[i], sizeof(test.hosts[i]), TEST_HOST ":%d", base_port + i);
+    }
+
+    if(!test_read_file(test.work_dir, "root.pem", test.ca_pem, sizeof(test.ca_pem)) ||
+       !test_read_file(
+           test.work_dir, "linkplay.sha256", test.linkplay_sha256, sizeof(test.linkplay_sha256))) {
+        fprintf(stderr, "server files missing\n");
+        return 2;
+    }
+
+    test.client = lan_http_alloc();
+    test.body = furi_string_alloc();
+    test.error = furi_string_alloc();
+
+    test_pinned_ca(&test);
+    test_event_stream(&test);
+    test_tofu_modes(&test);
+    test_plain(&test);
+
+    furi_string_free(test.error);
+    furi_string_free(test.body);
+    lan_http_free(test.client);
+
+    printf("%s\n", test_failures == 0 ? "ALL PASSED" : "FAILURES");
+    return test_failures == 0 ? 0 : 1;
+}

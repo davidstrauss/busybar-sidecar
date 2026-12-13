@@ -8,6 +8,8 @@
  */
 #pragma once
 
+#include <lan_http/lan_http.h>
+
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -86,6 +88,24 @@ bool hue_bridge_is_valid_key(const char* key, size_t key_size);
  * @returns @c true if it has the form xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
  */
 bool hue_bridge_is_valid_resource_id(const char* id);
+
+/**
+ * @brief Point a request at the bridge with the Hue trust settings.
+ *
+ * Sets the host, @c LanHttpSecurityPinnedCa with the Signify roots, and the
+ * expected CN to the bridge id when it is known (before pairing it is not, and
+ * only the chain is checked). Method, path and body are left to the caller.
+ *
+ * @param[in] bridge pointer to the record; must stay valid while @p out is used
+ * @param[in] is_authenticated @c true to send the application key
+ * @param[out] headers receives the header line for the key; must stay valid while @p out is used
+ * @param[out] out request to fill (cleared first)
+ */
+void hue_bridge_prepare_request(
+    const HueBridge* bridge,
+    bool is_authenticated,
+    FuriString* headers,
+    LanHttpRequest* out);
 
 #ifdef __cplusplus
 }

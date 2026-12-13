@@ -45,7 +45,7 @@ bool hue_cli_load_bridge(HueCli* instance) {
 }
 
 void hue_cli_print_heap(const HueCli* instance) {
-    const HueClientHeapStats* stats = hue_client_get_heap_stats(instance->client);
+    const LanHttpHeapStats* stats = lan_http_get_heap_stats(instance->client);
 
     printf(
         "Heap: free %zu before, %zu after handshake, %zu lowest, %zu after; session took up to %zu\r\n",
@@ -72,27 +72,34 @@ static void hue_cli_print_clip_errors(const cJSON* json) {
     }
 }
 
+LanHttpStatus hue_cli_send(
+    HueCli* instance,
+    bool is_authenticated,
+    const char* method,
+    const char* path,
+    const char* body,
+    int* out_http_status) {
+    LanHttpRequest request;
+    hue_bridge_prepare_request(&instance->bridge, is_authenticated, instance->headers, &request);
+    request.method = method;
+    request.path = path;
+    request.body = body;
+
+    return lan_http_request(
+        instance->client, &request, out_http_status, instance->body, instance->error);
+}
+
 cJSON*
     hue_cli_clip_request(HueCli* instance, const char* method, const char* path, const char* body) {
     cJSON* json = NULL;
 
-    const HueClientRequest request = {
-        .host = instance->bridge.host,
-        .bridge_id = instance->bridge.bridge_id,
-        .app_key = instance->bridge.app_key,
-        .method = method,
-        .path = path,
-        .body = body,
-    };
-
     int http_status = 0;
-    const HueClientStatus status = hue_client_request(
-        instance->client, &request, &http_status, instance->body, instance->error);
+    const LanHttpStatus status = hue_cli_send(instance, true, method, path, body, &http_status);
 
     hue_cli_print_heap(instance);
 
     do {
-        if(status != HueClientStatusOk) {
+        if(status != LanHttpStatusOk) {
             printf("Request failed: %s\r\n", furi_string_get_cstr(instance->error));
             break;
         }
@@ -124,19 +131,21 @@ static HueCli* hue_cli_alloc(PipeSide* pipe) {
     HueCli* instance = malloc(sizeof(HueCli));
 
     instance->pipe = pipe;
-    instance->client = hue_client_alloc();
+    instance->client = lan_http_alloc();
     instance->body = furi_string_alloc();
     instance->error = furi_string_alloc();
+    instance->headers = furi_string_alloc();
 
-    hue_client_set_should_stop_callback(instance->client, hue_cli_should_stop_callback, instance);
+    lan_http_set_should_stop_callback(instance->client, hue_cli_should_stop_callback, instance);
 
     return instance;
 }
 
 static void hue_cli_free(HueCli* instance) {
+    furi_string_free(instance->headers);
     furi_string_free(instance->error);
     furi_string_free(instance->body);
-    hue_client_free(instance->client);
+    lan_http_free(instance->client);
 
     memset(&instance->bridge, 0, sizeof(HueBridge));
     free(instance);

@@ -28,6 +28,7 @@ path = [
     "lib/flipper_format/**",
     "lib/formatters/**",
     "lib/js_app/**",
+    "lib/lan_http/**",
     "lib/http/**",
     "lib/lvgl_addons/**",
     "lib/mbedtls_patch/**",

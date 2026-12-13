@@ -1,7 +1,6 @@
 #pragma once
 
 #include "hue_bridge.h"
-#include "hue_client.h"
 
 #include <furi.h>
 #include <cli/cli_command.h>
@@ -21,10 +20,11 @@
 
 typedef struct {
     PipeSide* pipe;
-    HueClient* client;
+    LanHttp* client;
     HueBridge bridge;
     FuriString* body;
     FuriString* error;
+    FuriString* headers;
 } HueCli;
 
 typedef void (*HueCliCommandHandler)(HueCli* instance, FuriString* args);
@@ -39,6 +39,14 @@ cJSON*
     hue_cli_clip_request(HueCli* instance, const char* method, const char* path, const char* body);
 
 bool hue_cli_should_stop(HueCli* instance);
+
+LanHttpStatus hue_cli_send(
+    HueCli* instance,
+    bool is_authenticated,
+    const char* method,
+    const char* path,
+    const char* body,
+    int* out_http_status);
 
 // Commands (hue_cli_pair.c)
 

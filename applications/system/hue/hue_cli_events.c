@@ -167,16 +167,13 @@ void hue_cli_command_events(HueCli* instance, FuriString* args) {
             duration_s);
 
         HueCliEvents events = {.line = furi_string_alloc()};
-        const HueClientRequest request = {
-            .host = instance->bridge.host,
-            .bridge_id = instance->bridge.bridge_id,
-            .app_key = instance->bridge.app_key,
-            .method = "GET",
-            .path = HUE_CLI_PATH_EVENT_STREAM,
-        };
+        LanHttpRequest request;
+        hue_bridge_prepare_request(&instance->bridge, true, instance->headers, &request);
+        request.method = "GET";
+        request.path = HUE_CLI_PATH_EVENT_STREAM;
 
         int http_status = 0;
-        const HueClientStatus status = hue_client_stream(
+        const LanHttpStatus status = lan_http_stream(
             instance->client,
             &request,
             duration_s * 1000UL,
@@ -185,7 +182,7 @@ void hue_cli_command_events(HueCli* instance, FuriString* args) {
             &http_status,
             instance->error);
 
-        if(status == HueClientStatusOk) {
+        if(status == LanHttpStatusOk) {
             printf("Stream stayed open; %lu events\r\n", events.event_count);
         } else {
             printf(

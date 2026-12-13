@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Host test for applications/system/hue/hue_client.c: builds it with the
-# firmware's mbedTLS config (targets/f21/mbedtls/mbedtls_cfg.h), the same
-# mbedTLS and Mongoose sources, and Furi stand-ins, then runs it against a
-# local fake Hue bridge (hue_test_server.py).
+# Host test for lib/lan_http (the LAN HTTP(S) client behind the Hue and WiiM
+# code): builds it with the firmware's mbedTLS config
+# (targets/f21/mbedtls/mbedtls_cfg.h), the same mbedTLS and Mongoose sources,
+# and Furi stand-ins, then runs it against local fake devices
+# (hue_test_server.py).
 #
 # Needs a host C compiler (CC, default "cc"; "python -m ziglang cc" works) and a
 # Python with the 'cryptography' package (PYTHON, default "python3").
@@ -15,7 +16,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 CC="${CC:-cc}"
 PYTHON="${PYTHON:-python3}"
 WORK="$(mktemp -d)"
-PORTS=(18443 18444 18445)
+BASE_PORT="${BASE_PORT:-18443}"
 
 cleanup() {
     if [[ -n "${SERVER_PID:-}" ]]; then
@@ -25,9 +26,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"$PYTHON" "$HERE/hue_test_server.py" "$WORK" "${PORTS[@]}" &
+"$PYTHON" "$HERE/hue_test_server.py" "$WORK" "$BASE_PORT" &
 SERVER_PID=$!
-for _ in $(seq 1 100); do
+for _ in $(seq 1 200); do
     [[ -f "$WORK/ready" ]] && break
     sleep 0.1
 done
@@ -55,18 +56,17 @@ $CC -std=gnu11 -O1 -g -w \
     -I"$HERE/shim" \
     -I"$ROOT/lib/mbedtls_patch" -I"$ROOT/lib/mbedtls/include" -I"$MBEDTLS" \
     -I"$ROOT/targets/f21/mbedtls" \
-    -I"$ROOT/lib/mongoose" -I"$ROOT/lib" -I"$ROOT/applications/system/hue" \
+    -I"$ROOT/lib/mongoose" -I"$ROOT/lib" -I"$ROOT/lib/lan_http" \
     '-DMBEDTLS_CONFIG_FILE="mbedtls_cfg.h"' \
     -DMG_ARCH=MG_ARCH_UNIX -DMG_TLS=MG_TLS_MBED -DMG_ENABLE_CUSTOM_RANDOM=1 -DMG_ENABLE_LOG=0 \
     -DMG_IO_SIZE=1460 -DMG_MAX_RECV_SIZE=262144 \
     "${MBEDTLS_SOURCES[@]}" \
     "$ROOT/lib/mongoose/mongoose.c" \
     "$ROOT/lib/fetch/fetch_chunked.c" \
-    "$ROOT/applications/system/hue/hue_client.c" \
-    "$WORK/test_root_ca.c" \
+    "$ROOT/lib/lan_http/lan_http.c" \
     "$HERE/host_shim.c" \
-    "$HERE/hue_client_host_test.c" \
+    "$HERE/lan_http_host_test.c" \
     -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free \
-    -o "$WORK/hue_client_host_test"
+    -o "$WORK/lan_http_host_test"
 
-"$WORK/hue_client_host_test" "${PORTS[@]}"
+"$WORK/lan_http_host_test" "$WORK" "$BASE_PORT"

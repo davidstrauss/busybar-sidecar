@@ -20,19 +20,13 @@ static bool hue_cli_pair_fetch_bridge_id(HueCli* instance) {
 
     // The bridge id is not known yet: this first request only checks that the
     // certificate chains to a Signify Hue root. Later requests pin its CN.
-    const HueClientRequest request = {
-        .host = instance->bridge.host,
-        .method = "GET",
-        .path = HUE_CLI_PATH_PUBLIC_CONFIG,
-    };
-
     int http_status = 0;
-    const HueClientStatus status = hue_client_request(
-        instance->client, &request, &http_status, instance->body, instance->error);
+    const LanHttpStatus status =
+        hue_cli_send(instance, false, "GET", HUE_CLI_PATH_PUBLIC_CONFIG, NULL, &http_status);
     hue_cli_print_heap(instance);
 
     do {
-        if(status != HueClientStatusOk) {
+        if(status != LanHttpStatusOk) {
             printf("Cannot reach a Hue bridge: %s\r\n", furi_string_get_cstr(instance->error));
             break;
         }
@@ -136,19 +130,11 @@ static HueCliPairResult hue_cli_pair_parse_response(HueCli* instance) {
 static HueCliPairResult hue_cli_pair_attempt(HueCli* instance) {
     HueCliPairResult result = HueCliPairResultFailed;
 
-    const HueClientRequest request = {
-        .host = instance->bridge.host,
-        .bridge_id = instance->bridge.bridge_id,
-        .method = "POST",
-        .path = HUE_CLI_PATH_PAIR,
-        .body = HUE_CLI_PAIR_BODY,
-    };
-
     int http_status = 0;
-    const HueClientStatus status = hue_client_request(
-        instance->client, &request, &http_status, instance->body, instance->error);
+    const LanHttpStatus status =
+        hue_cli_send(instance, false, "POST", HUE_CLI_PATH_PAIR, HUE_CLI_PAIR_BODY, &http_status);
 
-    if(status != HueClientStatusOk) {
+    if(status != LanHttpStatusOk) {
         printf("Pairing request failed: %s\r\n", furi_string_get_cstr(instance->error));
         hue_cli_print_heap(instance);
     } else if(http_status != HUE_CLI_HTTP_STATUS_OK) {

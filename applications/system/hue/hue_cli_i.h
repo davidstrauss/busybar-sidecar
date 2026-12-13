@@ -1,22 +1,13 @@
 #pragma once
 
-#include "hue_bridge.h"
+#include <hue/hue_bridge.h>
+#include <hue/hue_clip.h>
 
 #include <furi.h>
 #include <cli/cli_command.h>
 #include <cjson/cJSON.h>
 
 #define TAG "HueCli"
-
-#define HUE_CLI_PATH_LIGHT         "/clip/v2/resource/light"
-#define HUE_CLI_PATH_SCENE         "/clip/v2/resource/scene"
-#define HUE_CLI_PATH_BRIDGE        "/clip/v2/resource/bridge"
-#define HUE_CLI_PATH_EVENT_STREAM  "/eventstream/clip/v2"
-#define HUE_CLI_PATH_PUBLIC_CONFIG "/api/0/config"
-#define HUE_CLI_PATH_PAIR          "/api"
-#define HUE_CLI_PATH_RESOURCE_SIZE (96)
-
-#define HUE_CLI_HTTP_STATUS_OK (200)
 
 typedef struct {
     PipeSide* pipe;

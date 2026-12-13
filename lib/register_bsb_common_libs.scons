@@ -38,6 +38,7 @@ for libname in [
     "fetch",
     "lan_http",
     "wiim",
+    "hue",
     "storage_utils",
     "js_app",
     "xpm",

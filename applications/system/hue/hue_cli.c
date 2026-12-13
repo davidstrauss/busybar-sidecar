@@ -114,7 +114,7 @@ cJSON*
 
         hue_cli_print_clip_errors(json);
 
-        if(http_status != HUE_CLI_HTTP_STATUS_OK) {
+        if(http_status != HUE_CLIP_HTTP_STATUS_OK) {
             printf("HTTP %d\r\n", http_status);
             cJSON_Delete(json);
             json = NULL;

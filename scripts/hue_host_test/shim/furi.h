@@ -72,3 +72,6 @@ void furi_string_printf(FuriString* string, const char* format, ...);
 int furi_string_cmp_str(const FuriString* string, const char* str);
 size_t furi_string_search(const FuriString* string, const FuriString* needle, size_t start);
 void furi_string_set_n(FuriString* string, const FuriString* source, size_t offset, size_t length);
+void furi_string_trim(FuriString* string, const char* chars);
+bool furi_string_start_with_str(const FuriString* string, const char* start);
+void furi_string_push_back(FuriString* string, char c);

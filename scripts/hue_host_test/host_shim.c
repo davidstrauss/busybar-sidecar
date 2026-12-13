@@ -267,3 +267,24 @@ size_t furi_string_search(const FuriString* string, const FuriString* needle, si
 void furi_string_set_n(FuriString* string, const FuriString* source, size_t offset, size_t length) {
     host_string_assign(string, source->data + offset, length);
 }
+
+void furi_string_trim(FuriString* string, const char* chars) {
+    size_t start = 0;
+    size_t end = string->size;
+    while((start < end) && (strchr(chars, string->data[start]) != NULL)) {
+        ++start;
+    }
+    while((end > start) && (strchr(chars, string->data[end - 1]) != NULL)) {
+        --end;
+    }
+    host_string_assign(string, string->data + start, end - start);
+}
+
+bool furi_string_start_with_str(const FuriString* string, const char* start) {
+    return strncmp(string->data, start, strlen(start)) == 0;
+}
+
+void furi_string_push_back(FuriString* string, char c) {
+    const char text[2] = {c, '\0'};
+    furi_string_cat_str(string, text);
+}

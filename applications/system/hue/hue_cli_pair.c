@@ -22,7 +22,7 @@ static bool hue_cli_pair_fetch_bridge_id(HueCli* instance) {
     // certificate chains to a Signify Hue root. Later requests pin its CN.
     int http_status = 0;
     const LanHttpStatus status =
-        hue_cli_send(instance, false, "GET", HUE_CLI_PATH_PUBLIC_CONFIG, NULL, &http_status);
+        hue_cli_send(instance, false, "GET", HUE_CLIP_PATH_PUBLIC_CONFIG, NULL, &http_status);
     hue_cli_print_heap(instance);
 
     do {
@@ -33,7 +33,7 @@ static bool hue_cli_pair_fetch_bridge_id(HueCli* instance) {
 
         json = cJSON_Parse(furi_string_get_cstr(instance->body));
         const cJSON* bridge_id = cJSON_GetObjectItemCaseSensitive(json, "bridgeid");
-        if((http_status != HUE_CLI_HTTP_STATUS_OK) || !cJSON_IsString(bridge_id)) {
+        if((http_status != HUE_CLIP_HTTP_STATUS_OK) || !cJSON_IsString(bridge_id)) {
             printf("Unexpected answer from the bridge (HTTP %d)\r\n", http_status);
             break;
         }
@@ -132,12 +132,12 @@ static HueCliPairResult hue_cli_pair_attempt(HueCli* instance) {
 
     int http_status = 0;
     const LanHttpStatus status =
-        hue_cli_send(instance, false, "POST", HUE_CLI_PATH_PAIR, HUE_CLI_PAIR_BODY, &http_status);
+        hue_cli_send(instance, false, "POST", HUE_CLIP_PATH_PAIR, HUE_CLI_PAIR_BODY, &http_status);
 
     if(status != LanHttpStatusOk) {
         printf("Pairing request failed: %s\r\n", furi_string_get_cstr(instance->error));
         hue_cli_print_heap(instance);
-    } else if(http_status != HUE_CLI_HTTP_STATUS_OK) {
+    } else if(http_status != HUE_CLIP_HTTP_STATUS_OK) {
         printf("Pairing request failed: HTTP %d\r\n", http_status);
     } else {
         result = hue_cli_pair_parse_response(instance);
@@ -236,7 +236,7 @@ void hue_cli_command_status(HueCli* instance, FuriString* args) {
             instance->bridge.host,
             strlen(instance->bridge.app_key));
 
-        cJSON* json = hue_cli_clip_request(instance, "GET", HUE_CLI_PATH_BRIDGE, NULL);
+        cJSON* json = hue_cli_clip_request(instance, "GET", HUE_CLIP_PATH_BRIDGE, NULL);
         if(json == NULL) {
             break;
         }

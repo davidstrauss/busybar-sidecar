@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-#define HUE_BRIDGE_HOST_SIZE       (16) /**< "255.255.255.255" plus terminator. */
+#define HUE_BRIDGE_HOST_SIZE       LAN_HTTP_IPV4_SIZE /**< IPv4 address plus terminator. */
 #define HUE_BRIDGE_ID_LEN          (16) /**< Bridge id: 16 hex digits. */
 #define HUE_BRIDGE_ID_SIZE         (HUE_BRIDGE_ID_LEN + 1)
 #define HUE_BRIDGE_APP_KEY_SIZE    (64) /**< Hue issues 40-character keys. */

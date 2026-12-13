@@ -9,7 +9,7 @@
 
 #define TAG "HueBridge"
 
-// Not APP_DATA_PATH(): CLI commands run in threads without an app id, so "/data" would not map here.
+// Not APP_DATA_PATH(): the CLI (threads without an app id) and the automations service share it.
 #define HUE_BRIDGE_DIR_PATH  EXT_PATH("apps_data/hue")
 #define HUE_BRIDGE_FILE_PATH HUE_BRIDGE_DIR_PATH "/bridge.json"
 
@@ -19,10 +19,6 @@
 #define HUE_BRIDGE_JSON_KEY_BRIDGE_ID  "bridge_id"
 #define HUE_BRIDGE_JSON_KEY_APP_KEY    "app_key"
 #define HUE_BRIDGE_JSON_KEY_CLIENT_KEY "client_key"
-
-#define HUE_BRIDGE_IPV4_OCTET_COUNT      (4)
-#define HUE_BRIDGE_IPV4_OCTET_DIGITS_MAX (3)
-#define HUE_BRIDGE_IPV4_OCTET_MAX        (255)
 
 #define HUE_BRIDGE_UUID_LEN (36)
 
@@ -35,27 +31,7 @@ static bool hue_bridge_is_uuid_dash_position(size_t index) {
 
 bool hue_bridge_is_valid_host(const char* host) {
     furi_check(host);
-
-    bool is_valid = (strlen(host) < HUE_BRIDGE_HOST_SIZE);
-    const char* cursor = host;
-
-    for(size_t octet = 0; is_valid && (octet < HUE_BRIDGE_IPV4_OCTET_COUNT); ++octet) {
-        uint32_t value = 0;
-        size_t digits = 0;
-
-        while(isdigit((unsigned char)*cursor) && (digits < HUE_BRIDGE_IPV4_OCTET_DIGITS_MAX)) {
-            value = value * 10 + (uint32_t)(*cursor - '0');
-            ++digits;
-            ++cursor;
-        }
-
-        const char expected_separator = (octet + 1 < HUE_BRIDGE_IPV4_OCTET_COUNT) ? '.' : '\0';
-        is_valid = (digits > 0) && (value <= HUE_BRIDGE_IPV4_OCTET_MAX) &&
-                   (*cursor == expected_separator);
-        ++cursor;
-    }
-
-    return is_valid;
+    return lan_http_is_valid_ipv4(host);
 }
 
 bool hue_bridge_parse_id(const char* source, char* out) {

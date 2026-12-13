@@ -2,10 +2,6 @@
 
 #include <cli/args.h>
 
-#define HUE_CLI_BODY_RECALL    "{\"recall\":{\"action\":\"active\"}}"
-#define HUE_CLI_BODY_LIGHT_ON  "{\"on\":{\"on\":true}}"
-#define HUE_CLI_BODY_LIGHT_OFF "{\"on\":{\"on\":false}}"
-
 typedef void (*HueCliResourcePrinter)(const cJSON* resource);
 
 static const char* hue_cli_get_string(const cJSON* item) {
@@ -66,7 +62,7 @@ static void hue_cli_list(HueCli* instance, const char* path, HueCliResourcePrint
 
 static void
     hue_cli_put(HueCli* instance, const char* collection, const char* id, const char* body) {
-    char path[HUE_CLI_PATH_RESOURCE_SIZE];
+    char path[HUE_CLIP_PATH_RESOURCE_SIZE];
     snprintf(path, sizeof(path), "%s/%s", collection, id);
 
     cJSON* json = hue_cli_clip_request(instance, "PUT", path, body);
@@ -78,12 +74,12 @@ static void
 
 void hue_cli_command_lights(HueCli* instance, FuriString* args) {
     UNUSED(args);
-    hue_cli_list(instance, HUE_CLI_PATH_LIGHT, hue_cli_print_light);
+    hue_cli_list(instance, HUE_CLIP_PATH_LIGHT, hue_cli_print_light);
 }
 
 void hue_cli_command_scenes(HueCli* instance, FuriString* args) {
     UNUSED(args);
-    hue_cli_list(instance, HUE_CLI_PATH_SCENE, hue_cli_print_scene);
+    hue_cli_list(instance, HUE_CLIP_PATH_SCENE, hue_cli_print_scene);
 }
 
 void hue_cli_command_recall(HueCli* instance, FuriString* args) {
@@ -100,7 +96,7 @@ void hue_cli_command_recall(HueCli* instance, FuriString* args) {
             break;
         }
 
-        hue_cli_put(instance, HUE_CLI_PATH_SCENE, furi_string_get_cstr(id), HUE_CLI_BODY_RECALL);
+        hue_cli_put(instance, HUE_CLIP_PATH_SCENE, furi_string_get_cstr(id), HUE_CLIP_BODY_RECALL);
     } while(false);
 
     furi_string_free(id);
@@ -119,9 +115,9 @@ void hue_cli_command_light(HueCli* instance, FuriString* args) {
 
         const char* body = NULL;
         if(furi_string_cmp_str(state, "on") == 0) {
-            body = HUE_CLI_BODY_LIGHT_ON;
+            body = HUE_CLIP_BODY_LIGHT_ON;
         } else if(furi_string_cmp_str(state, "off") == 0) {
-            body = HUE_CLI_BODY_LIGHT_OFF;
+            body = HUE_CLIP_BODY_LIGHT_OFF;
         } else {
             printf("State must be on or off\r\n");
             break;
@@ -131,7 +127,7 @@ void hue_cli_command_light(HueCli* instance, FuriString* args) {
             break;
         }
 
-        hue_cli_put(instance, HUE_CLI_PATH_LIGHT, furi_string_get_cstr(id), body);
+        hue_cli_put(instance, HUE_CLIP_PATH_LIGHT, furi_string_get_cstr(id), body);
     } while(false);
 
     furi_string_free(state);

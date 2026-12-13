@@ -1,7 +1,7 @@
 /*
  * Runs the firmware's lib/lan_http on the host against hue_test_server.py:
  * the Hue trust mode (pinned CA + CN), trust on first use, and plain HTTP,
- * plus the WiiM client and preset list parser on top of it.
+ * plus the Hue event stream parser and the WiiM client on top of it.
  * The CA is the generated test root, not the real Signify roots. Not firmware
  * code.
  *
@@ -9,6 +9,7 @@
  */
 #include <lan_http/lan_http.h>
 #include <wiim/wiim_client.h>
+#include <hue/hue_events.h>
 
 #include <unistd.h>
 
@@ -40,9 +41,8 @@ typedef enum {
 } TestPort;
 
 typedef struct {
-    size_t data_lines;
-    char line[4096];
-    size_t line_len;
+    uint32_t button_events;
+    char last_button_id[40];
 } TestStream;
 
 typedef struct {
@@ -130,18 +130,16 @@ static bool test_error_has(const TestContext* test, const char* needle) {
     return strstr(furi_string_get_cstr(test->error), needle) != NULL;
 }
 
-static void test_stream_callback(const char* data, size_t data_size, void* context) {
+static void test_event_item_callback(const char* container_type, const cJSON* item, void* context) {
     TestStream* stream = context;
-    for(size_t i = 0; i < data_size; ++i) {
-        if(data[i] == '\n') {
-            stream->line[stream->line_len] = '\0';
-            if(strncmp(stream->line, "data:", 5) == 0) {
-                ++stream->data_lines;
-            }
-            stream->line_len = 0;
-        } else if(stream->line_len + 1 < sizeof(stream->line)) {
-            stream->line[stream->line_len++] = data[i];
-        }
+    const char* type = hue_events_get_string(item, "type");
+    const char* event = hue_events_get_button_event(item);
+    const char* id = hue_events_get_string(item, "id");
+
+    if((strcmp(container_type, "update") == 0) && (type != NULL) && (strcmp(type, "button") == 0) &&
+       (event != NULL) && (strcmp(event, "short_release") == 0) && (id != NULL)) {
+        ++stream->button_events;
+        snprintf(stream->last_button_id, sizeof(stream->last_button_id), "%s", id);
     }
 }
 
@@ -213,6 +211,7 @@ static void test_pinned_ca(TestContext* test) {
 
 static void test_event_stream(TestContext* test) {
     TestStream stream = {0};
+    HueEvents* events = hue_events_alloc(test_event_item_callback, &stream);
     const LanHttpRequest request = {
         .host = test->hosts[TestPortHue],
         .security = LanHttpSecurityPinnedCa,
@@ -226,17 +225,40 @@ static void test_event_stream(TestContext* test) {
         test->client,
         &request,
         TEST_STREAM_MS,
-        test_stream_callback,
-        &stream,
+        hue_events_feed,
+        events,
         &test->http_status,
         test->error);
-    char detail[64];
-    snprintf(detail, sizeof(detail), "%zu data lines", stream.data_lines);
+    char detail[96];
+    snprintf(
+        detail,
+        sizeof(detail),
+        "%u button events, %u items, last %s",
+        stream.button_events,
+        hue_events_get_item_count(events),
+        stream.last_button_id);
     test_report(
         test,
-        "Hue: event stream stays open (chunked SSE)",
-        status == LanHttpStatusOk && stream.data_lines >= TEST_STREAM_EVENTS,
+        "Hue: event stream parsed (chunked SSE)",
+        status == LanHttpStatusOk && stream.button_events >= TEST_STREAM_EVENTS &&
+            strncmp(stream.last_button_id, "00000000-0000-4000-8000-0000000000", 34) == 0,
         detail);
+    hue_events_free(events);
+
+    stream.button_events = 0;
+    events = hue_events_alloc(test_event_item_callback, &stream);
+    const char split_feed[] = "data: [{\"type\":\"update\",\"data\":[{\"type\":\"button\",\"id\":\"b\","
+                              "\"button\":{\"last_event\":\"short_release\"}}]}]\r\n\ndata: not json\n";
+    for(size_t i = 0; i < sizeof(split_feed) - 1; ++i) {
+        hue_events_feed(&split_feed[i], 1, events);
+    }
+    test_report(
+        test,
+        "Hue: events split byte by byte, bad JSON skipped",
+        stream.button_events == 1 && strcmp(stream.last_button_id, "b") == 0 &&
+            hue_events_get_item_count(events) == 1,
+        "");
+    hue_events_free(events);
 }
 
 static void test_tofu_modes(TestContext* test) {

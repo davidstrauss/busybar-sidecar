@@ -28,6 +28,7 @@ path = [
     "lib/flipper_format/**",
     "lib/formatters/**",
     "lib/js_app/**",
+    "lib/hue/**",
     "lib/lan_http/**",
     "lib/wiim/**",
     "lib/http/**",

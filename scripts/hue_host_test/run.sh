@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host test for lib/lan_http (the LAN HTTP(S) client behind the Hue and WiiM
-# code) and lib/wiim's client and preset parser: builds them with the firmware's mbedTLS config
+# code), lib/hue's event stream parser and lib/wiim's client: builds them with the firmware's mbedTLS config
 # (targets/f21/mbedtls/mbedtls_cfg.h), the same mbedTLS and Mongoose sources,
 # and Furi stand-ins, then runs it against local fake devices
 # (hue_test_server.py).
@@ -65,6 +65,7 @@ $CC -std=gnu11 -O1 -g -w \
     "$ROOT/lib/fetch/fetch_chunked.c" \
     "$ROOT/lib/lan_http/lan_http.c" \
     "$ROOT/lib/wiim/wiim_client.c" "$ROOT/lib/wiim/wiim_presets.c" \
+    "$ROOT/lib/hue/hue_events.c" \
     "$ROOT/lib/cjson/cJSON.c" \
     "$HERE/host_shim.c" \
     "$HERE/lan_http_host_test.c" \

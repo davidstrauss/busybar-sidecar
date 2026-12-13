@@ -1,0 +1,19 @@
+App(
+    appid="busy_automations",
+    name="BusyAutomationsSrv",
+    apptype=FlipperAppType.SERVICE,
+    entry_point="busy_automations_srv",
+    # Settings JSON on start; network calls run on a separate worker thread
+    stack_size=3 * 1024,
+    order=210,
+    targets=["f20", "f21", "f22"],
+    requires=["storage", "busy_timer", "network"],
+    sources=[
+        "busy_automations.c",
+        "busy_automations_api.c",
+        "busy_automations_worker.c",
+        "busy_automations_actions.c",
+        "busy_automations_stream.c",
+        "settings/busy_automations_interface_v1.c",
+    ],
+)

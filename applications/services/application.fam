@@ -62,6 +62,7 @@ App(
         "discovery",
         "low_power",
         "display_sleep",
+        "busy_automations",
         "api_tokens",
         "js_runner",
         "ca_storage",

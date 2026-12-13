@@ -25,6 +25,21 @@
  * skipped for a cool-down period, requests to one device are spaced out, and
  * actions that do not fit the queue are dropped and counted. With nothing
  * configured, no worker exists and no network call is made.
+ *
+ * Expected heap use, from the host test with the firmware mbedTLS
+ * configuration (scripts/hue_host_test), on top of the service thread's 3 KiB
+ * stack and its context:
+ * - idle or nothing configured: no worker, so no extra heap;
+ * - worker running: its 12 KiB stack plus a job queue of 8 entries;
+ * - one HTTPS request (Hue, or WiiM over TLS): about 46 to 50 KiB at peak,
+ *   freed when the request ends; a failed handshake peaks near 39 KiB;
+ * - one plain HTTP request (WiiM over HTTP or UPnP): about 4 KiB;
+ * - Hue event stream: about 50 KiB for as long as it is open, plus the current
+ *   event line, which is capped at @ref HUE_EVENTS_LINE_SIZE_MAX.
+ * A response is capped at @ref LAN_HTTP_RESPONSE_SIZE_DEFAULT_MAX; the string
+ * holding it can briefly need about twice that while it grows. The `hue` and
+ * `wiim` CLI commands run their own sessions, so a CLI command during an
+ * action can briefly hold a second TLS session.
  */
 #pragma once
 

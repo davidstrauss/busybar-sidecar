@@ -210,8 +210,10 @@ static void power_limit_battery_charge(Power* power) {
 
     const size_t enable_hysteresis = 10;
 
+    if(power->is_charge_full_once) return;
+
     size_t limit = power->settings.charge_limit;
-    if(limit == 100) return;
+    if(limit == POWER_CHARGE_LIMIT_MAX) return;
     if(limit <= enable_hysteresis) return;
 
     if(power->info.charge >= limit) {
@@ -221,6 +223,49 @@ static void power_limit_battery_charge(Power* power) {
         FURI_LOG_D(TAG, "Discharge limit exceeded");
         power_set_charger_enable(power, true);
     }
+}
+
+#if defined(POWER_USE_SETTINGS)
+static void power_handle_set_charge_limit(Power* power, uint32_t limit) {
+    power->settings.charge_limit = limit;
+    power->is_charge_full_once = false;
+    power_settings_save(&power->settings);
+
+    // power_limit_battery_charge() ignores the unrestricted limit, so undo an earlier cut-off here
+    if(limit == POWER_CHARGE_LIMIT_MAX) {
+        power_set_charger_enable(power, true);
+    } else {
+        power_limit_battery_charge(power);
+    }
+}
+#endif
+
+static void power_handle_get_charge_settings(Power* power, PowerChargeSettings* out) {
+    out->limit_percent = power->settings.charge_limit;
+    out->is_full_once = power->is_charge_full_once;
+}
+
+static void power_handle_set_charge_full_once(Power* power, bool is_enabled) {
+    if(is_enabled) {
+        if(!power->state.usb_connected) {
+            FURI_LOG_W(TAG, "Full charge override ignored: USB is not connected");
+            return;
+        }
+        power->is_charge_full_once = true;
+        power_set_charger_enable(power, true);
+    } else {
+        power->is_charge_full_once = false;
+        power_limit_battery_charge(power);
+    }
+}
+
+static void power_update_charge_full_once(Power* power) {
+    if(!power->is_charge_full_once) return;
+    if(!power->info.is_full_charged && power->state.usb_connected) return;
+
+    FURI_LOG_I(TAG, "Full charge override finished");
+    power->is_charge_full_once = false;
+    power_limit_battery_charge(power);
 }
 
 static void power_message_callback(FuriEventLoopObject* object, void* context) {
@@ -260,10 +305,16 @@ static void power_message_callback(FuriEventLoopObject* object, void* context) {
 
     case PowerMessageTypeSetChargeLimit:
 #if defined(POWER_USE_SETTINGS)
-        power->settings.charge_limit = *(msg.param_int);
-        power_settings_save(&power->settings);
-        power_limit_battery_charge(power);
+        power_handle_set_charge_limit(power, *(msg.param_int));
 #endif
+        break;
+
+    case PowerMessageTypeGetChargeSettings:
+        power_handle_get_charge_settings(power, msg.charge_settings_out);
+        break;
+
+    case PowerMessageTypeSetChargeFullOnce:
+        power_handle_set_charge_full_once(power, msg.is_charge_full_once);
         break;
 
     case PowerMessageTypeSetChargeCurrent:
@@ -509,6 +560,8 @@ static void power_update_info(Power* power) {
     power->info.charge_ilim_battery = power->charger_current_limit;
     power->info.charge_enabled = power->charger_enabled;
     power->info.charge_level_limit = power->settings.charge_limit;
+
+    power_update_charge_full_once(power);
 
     // do not init USB PD if we dont need it
     if(status.chg_stat == Bq25798ChargerStatusChargeStatFast ||

@@ -12,6 +12,8 @@ typedef enum {
     SceneIdPowerRestart,
     SceneIdPowerInfo,
 
+    SceneIdChargingMenu,
+
     SceneIdDebug,
 
     SceneIdFactoryResetConfirm,

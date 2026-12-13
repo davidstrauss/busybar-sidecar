@@ -289,6 +289,55 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /api/power/charging:
+    get:
+      tags:
+        - Settings
+      summary: Get charging settings
+      description: Get the battery charge limit and the state of the one-time full charge override
+      operationId: getChargingSettings
+      responses:
+        "200":
+          description: Information retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChargingSettings"
+    post:
+      tags:
+        - Settings
+      summary: Set charging settings
+      description: |
+        Set the battery charge limit, the one-time full charge override, or both.
+        At least one property is required, unknown properties are rejected.
+        Changing the charge limit cancels an active one-time full charge override.
+      operationId: setChargingSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChargingSettings"
+      responses:
+        "200":
+          description: Charging settings set successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: Invalid request data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The one-time full charge override cannot be enabled because USB power is not connected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
 schemas:
   HttpAccessInfo:
     type: object
@@ -384,3 +433,21 @@ schemas:
         type: number
         description: Audio volume value (0-100)
         example: 50
+
+  ChargingSettings:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      charge_limit:
+        type: integer
+        description: The charge level in percent above which charging stops while the device is plugged in. Charging resumes 10 percentage points below the limit. 100 means charging is not restricted.
+        minimum: 50
+        maximum: 100
+        default: 100
+        example: 80
+      charge_full_once:
+        type: boolean
+        description: Charge to 100% this once, ignoring the charge limit. Not persistent, clears itself when the battery is full, when USB is unplugged, when the charge limit is changed, or on reboot.
+        default: false
+        example: false

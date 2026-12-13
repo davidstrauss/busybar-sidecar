@@ -55,6 +55,8 @@ API_ENDPOINTS = [
     ("/api/log_dump", "POST"),
     ("/api/name", "GET"),
     ("/api/name", "POST"),
+    ("/api/power/charging", "GET"),
+    ("/api/power/charging", "POST"),
     ("/api/screen", "GET"),
     ("/api/smart_home/pairing", "GET"),
     ("/api/smart_home/pairing", "POST"),

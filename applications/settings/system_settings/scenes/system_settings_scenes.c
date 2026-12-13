@@ -7,6 +7,7 @@ extern const Scene system_settings_scene_power_unplug_usb;
 extern const Scene system_settings_scene_power_restart_confirm;
 extern const Scene system_settings_scene_power_restart;
 extern const Scene system_settings_scene_power_info;
+extern const Scene system_settings_scene_charging_menu;
 extern const Scene system_settings_scene_debug;
 extern const Scene system_settings_scene_factory_reset_confirm;
 extern const Scene system_settings_scene_factory_reset;
@@ -21,6 +22,8 @@ const Scene* const system_settings_scenes[SceneIdsCount] = {
     [SceneIdPowerRestartConfirm] = &system_settings_scene_power_restart_confirm,
     [SceneIdPowerRestart] = &system_settings_scene_power_restart,
     [SceneIdPowerInfo] = &system_settings_scene_power_info,
+
+    [SceneIdChargingMenu] = &system_settings_scene_charging_menu,
 
     [SceneIdDebug] = &system_settings_scene_debug,
 

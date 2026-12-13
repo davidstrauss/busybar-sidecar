@@ -6,6 +6,7 @@
 
 typedef enum {
     SceneEventPower = AppEventSceneEventsStart,
+    SceneEventCharging,
     SceneEventDebug,
     SceneEventFactoryReset,
 } SceneEvent;
@@ -40,6 +41,13 @@ static void system_settings_scene_main_on_enter(void* context) {
             instance);
         submenu_add_item(
             data->front_menu,
+            "Charging",
+            NULL,
+            SceneEventCharging,
+            system_settings_scene_main_menu_item_callback,
+            instance);
+        submenu_add_item(
+            data->front_menu,
             "Debug",
             NULL,
             SceneEventDebug,
@@ -56,6 +64,7 @@ static void system_settings_scene_main_on_enter(void* context) {
 
         data->back_menu = submenu_alloc(instance->back_scene_window);
         submenu_add_item(data->back_menu, "Power", NULL, SceneEventPower, NULL, instance);
+        submenu_add_item(data->back_menu, "Charging", NULL, SceneEventCharging, NULL, instance);
         submenu_add_item(data->back_menu, "Debug", NULL, SceneEventDebug, NULL, instance);
         submenu_add_item(
             data->back_menu, "Factory reset", NULL, SceneEventFactoryReset, NULL, instance);
@@ -89,6 +98,10 @@ static bool system_settings_scene_main_on_event(const SceneManagerEvent* event, 
         if(event->event == SceneEventPower) {
             scene_manager_next_scene(instance->scene_manager, SceneIdPowerMenu);
             system_settings_push_location(instance, "POWER");
+            consumed = true;
+        } else if(event->event == SceneEventCharging) {
+            scene_manager_next_scene(instance->scene_manager, SceneIdChargingMenu);
+            system_settings_push_location(instance, "CHARGING");
             consumed = true;
         } else if(event->event == SceneEventDebug) {
             scene_manager_next_scene(instance->scene_manager, SceneIdDebug);

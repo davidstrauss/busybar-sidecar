@@ -1,10 +1,5 @@
 version: '3'
 
-# fbt normally runs `git submodule update` first; the submodules are already
-# checked out here, so skip the sync (it would need network access to GitHub).
-env:
-  FBT_NO_SYNC: '1'
-
 tasks:
   build:
     desc: Build the firmware for both MCUs (U5 + Si917)

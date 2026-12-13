@@ -3,6 +3,7 @@ version = 1
 [[annotations]]
 path = [
     "*",
+    ".devcontainer/*",
 
     "applications/**",
     "targets/**",

@@ -7,18 +7,19 @@
 #define ROOM_DRAW_FULL      (255U)
 #define ROOM_DRAW_LEVEL_MAX (100U)
 
-// Front layout: a row of 9x7 symbols in 10-pixel slots, a 2-pixel mark under
-// the selected one, and a 4-pixel bar across the bottom.
-#define FRONT_SLOT      (10)
-#define FRONT_GROUP_GAP (4) // extra space between the shades and the lights
-#define FRONT_ICON_Y    (1)
-#define FRONT_MARK_Y    (9)
-#define FRONT_MARK_H    (2)
-#define FRONT_BAR_X     (1)
-#define FRONT_BAR_W     (70)
-#define FRONT_BAR_Y     (12)
-#define FRONT_BAR_H     (4)
-#define FRONT_END_SIZE  (4) // closed and open symbols at the ends of a shade's bar
+// Front layout: the shades as full-height windows on the left; the lights as
+// 9x7 symbols in 10-pixel slots to their right, a 2-pixel mark under the
+// selected one, and a 4-pixel bar under them.
+#define FRONT_SLOT       (10)
+#define FRONT_ICON_Y     (1)
+#define FRONT_MARK_Y     (9)
+#define FRONT_MARK_H     (2)
+#define FRONT_BAR_Y      (12)
+#define FRONT_BAR_H      (4)
+#define FRONT_BAR_MARGIN (1)
+#define FRONT_SHADE_W    (8) // a shade is full height, on the left
+#define FRONT_SHADE_GAP  (1) // between two shades
+#define FRONT_LIGHTS_GAP (3) // between the shades and the lights
 
 // Back layout: the same symbols doubled in 22-pixel slots, a framed bar, and
 // a row of small symbols under it; labels take the bottom.
@@ -503,20 +504,132 @@ static void front_draw_split_mark(const RoomDrawScene* scene, uint8_t* pixels, i
     }
 }
 
-static void front_draw_icons(const RoomDrawScene* scene, uint8_t* pixels) {
-    const RoomConfig* config = scene->config;
-    const int left = room_draw_strip_left(config, FRONT_SLOT, FRONT_GROUP_GAP, ROOM_DRAW_FRONT_W);
+// Where the front display puts each target: the shades, full height, on the
+// left; the lights to their right, with the bar under the lights alone.
+typedef struct {
+    int x[ROOM_CONFIG_TARGETS_MAX]; // left of each target's symbol, -1 if it has none
+    bool is_shade[ROOM_CONFIG_TARGETS_MAX];
+    int bar_x;
+    int bar_w;
+} FrontLayout;
 
+static bool front_is_shade(const RoomConfig* config, size_t index) {
+    return room_draw_icon_is_shade(config->targets[index].icon);
+}
+
+static void front_layout(const RoomConfig* config, FrontLayout* out) {
+    int x = 0;
+    int light_count = 0;
     for(size_t i = 0; i < config->target_count; ++i) {
-        const int slot = room_draw_slot(config, i);
-        if(slot < 0) {
+        out->x[i] = -1;
+        out->is_shade[i] = front_is_shade(config, i);
+        if(room_draw_is_merged(config, i)) {
             continue;
         }
-        const uint8_t level = room_draw_target_level(scene, i);
+        if(out->is_shade[i]) {
+            out->x[i] = x;
+            x += FRONT_SHADE_W + FRONT_SHADE_GAP;
+        } else {
+            ++light_count;
+        }
+    }
+
+    const int lights_x = (x > 0) ? (x - FRONT_SHADE_GAP + FRONT_LIGHTS_GAP) : 0;
+    const int lights_w = (int)ROOM_DRAW_FRONT_W - lights_x;
+    const int slot = (light_count > 0) ? MIN(FRONT_SLOT, lights_w / light_count) : FRONT_SLOT;
+    int left = lights_x + (lights_w - slot * light_count) / 2;
+    for(size_t i = 0; i < config->target_count; ++i) {
+        if(!out->is_shade[i] && !room_draw_is_merged(config, i)) {
+            out->x[i] = left + (slot - ROOM_DRAW_ICON_W + 1) / 2;
+            left += slot;
+        }
+    }
+
+    out->bar_x = MAX(lights_x, FRONT_BAR_MARGIN);
+    out->bar_w = (int)ROOM_DRAW_FRONT_W - FRONT_BAR_MARGIN - out->bar_x;
+}
+
+// A shade, full height: a window with its blind down to the shade's level and
+// the roller, part of the blind, along the top. While it is being set, the
+// blind's lower edge is lit; while it moves, an arrow blinks in the window.
+static void front_draw_shade(
+    const RoomDrawScene* scene,
+    uint8_t* pixels,
+    int x0,
+    uint8_t level,
+    uint32_t brightness,
+    bool is_setting,
+    RoomMotion motion) {
+    const int bottom = (int)ROOM_DRAW_FRONT_H - 1;
+    const int right = FRONT_SHADE_W - 1;
+    const int pane_rows = bottom - 1; // between the roller and the sill
+    const uint32_t closed = ROOM_DRAW_LEVEL_MAX - MIN((uint32_t)level, ROOM_DRAW_LEVEL_MAX);
+    const int blind_rows =
+        (int)((closed * (uint32_t)pane_rows + ROOM_DRAW_LEVEL_MAX / 2) / ROOM_DRAW_LEVEL_MAX);
+    const Rgb frame = room_draw_dim(room_draw_shade_frame, brightness);
+    const Rgb blind = room_draw_dim(room_draw_shade_blind, brightness);
+    const Rgb white = {255, 255, 255};
+
+    for(int y = 0; y <= bottom; ++y) {
+        for(int x = 0; x <= right; ++x) {
+            const bool is_roller = (y == 0);
+            const bool is_frame = !is_roller && ((y == bottom) || (x == 0) || (x == right));
+            if(is_frame) {
+                front_put(pixels, x0 + x, y, frame);
+            } else if(is_roller || (y <= blind_rows)) {
+                front_put(pixels, x0 + x, y, blind);
+            }
+        }
+    }
+    if(is_setting) {
+        for(int x = 1; x < right; ++x) {
+            front_put(pixels, x0 + x, blind_rows, white);
+        }
+    }
+
+    const bool is_blink_on = (scene->frame % ROOM_DRAW_FPS) < (ROOM_DRAW_FPS * 6U / 10U);
+    if((motion != RoomMotionStill) && is_blink_on) {
+        front_art(
+            pixels,
+            x0 + (FRONT_SHADE_W - 5) / 2,
+            ((int)ROOM_DRAW_FRONT_H - 3) / 2,
+            room_draw_arrow_up,
+            3,
+            white,
+            motion == RoomMotionDown);
+    }
+}
+
+static void
+    front_draw_icons(const RoomDrawScene* scene, const FrontLayout* layout, uint8_t* pixels) {
+    const RoomConfig* config = scene->config;
+    const size_t selected = scene->selected;
+    const bool is_adjusting = (scene->mode == RoomDrawModeAdjust);
+    const bool is_shade_selected = front_is_shade(config, selected);
+
+    for(size_t i = 0; i < config->target_count; ++i) {
+        const int x0 = layout->x[i];
+        if(x0 < 0) {
+            continue;
+        }
         const bool is_selected = room_draw_is_marked(scene, i);
-        const uint32_t brightness = is_selected                         ? ROOM_DRAW_FULL :
-                                    (scene->mode == RoomDrawModeAdjust) ? DIM_ADJUST :
-                                                                          DIM_SELECT;
+        const uint32_t brightness = is_selected  ? ROOM_DRAW_FULL :
+                                    is_adjusting ? DIM_ADJUST :
+                                                   DIM_SELECT;
+
+        if(layout->is_shade[i]) {
+            // Being set, a shade shows the knob's height; so do both when both are set.
+            const bool is_setting = is_selected && is_adjusting;
+            const uint8_t level = is_setting ? scene->level : room_draw_target_level(scene, i);
+            RoomMotion motion = scene->state->targets[i].motion;
+            if((motion == RoomMotionStill) && is_selected) {
+                motion = scene->state->targets[selected].motion;
+            }
+            front_draw_shade(scene, pixels, x0, level, brightness, is_setting, motion);
+            continue;
+        }
+
+        const uint8_t level = room_draw_target_level(scene, i);
         Rgb line;
         Rgb fill;
         room_draw_target_colors(scene, i, level, &line, &fill);
@@ -525,8 +638,6 @@ static void front_draw_icons(const RoomDrawScene* scene, uint8_t* pixels) {
 
         IconMask mask;
         room_draw_mask_icon(config->targets[i].icon, level, mask);
-        const int x0 = left + room_draw_slot_x(config, slot, FRONT_SLOT, FRONT_GROUP_GAP) +
-                       (FRONT_SLOT - ROOM_DRAW_ICON_W + 1) / 2;
         for(int y = 0; y < ROOM_DRAW_ICON_H; ++y) {
             for(int x = 0; x < ROOM_DRAW_ICON_W; ++x) {
                 if(mask[y][x] != MaskNone) {
@@ -537,79 +648,76 @@ static void front_draw_icons(const RoomDrawScene* scene, uint8_t* pixels) {
         }
     }
 
-    // One mark under the selection, across both shades when it is both.
-    int first = 0;
-    int last = 0;
-    if(room_draw_is_split(scene) && room_draw_marked_span(scene, &first, &last)) {
-        front_draw_split_mark(
-            scene,
-            pixels,
-            left + room_draw_slot_x(config, first, FRONT_SLOT, FRONT_GROUP_GAP) +
-                (FRONT_SLOT - ROOM_DRAW_ICON_W + 1) / 2);
-    } else if(room_draw_marked_span(scene, &first, &last)) {
-        // Choosing: a quiet mark. Adjusting: the full colour of what is set.
-        const size_t selected = scene->selected;
-        Rgb line;
-        Rgb fill;
-        room_draw_target_colors(
-            scene, selected, room_draw_target_level(scene, selected), &line, &fill);
-        const Rgb mark =
-            (scene->mode == RoomDrawModeAdjust) ? fill : room_draw_dim(line, ROOM_DRAW_FULL / 2);
-        const int offset = (FRONT_SLOT - ROOM_DRAW_ICON_W + 1) / 2;
-        const int x_start =
-            left + room_draw_slot_x(config, first, FRONT_SLOT, FRONT_GROUP_GAP) + offset + 1;
-        const int x_end = left + room_draw_slot_x(config, last, FRONT_SLOT, FRONT_GROUP_GAP) +
-                          offset + ROOM_DRAW_ICON_W - 1;
-        for(int y = FRONT_MARK_Y; y < FRONT_MARK_Y + FRONT_MARK_H; ++y) {
-            for(int x = x_start; x < x_end; ++x) {
-                front_put(pixels, x, y, mark);
-            }
+    // A mark under the selected light; a shade shows its selection itself.
+    const int x0 = layout->x[selected];
+    if(is_shade_selected || (x0 < 0)) {
+        return;
+    }
+    if(room_draw_is_split(scene)) {
+        front_draw_split_mark(scene, pixels, x0);
+        return;
+    }
+    // Choosing: a quiet mark. Adjusting: the full colour of what is set.
+    Rgb line;
+    Rgb fill;
+    room_draw_target_colors(scene, selected, scene->level, &line, &fill);
+    const Rgb mark = is_adjusting ? fill : room_draw_dim(line, ROOM_DRAW_FULL / 2);
+    for(int y = FRONT_MARK_Y; y < FRONT_MARK_Y + FRONT_MARK_H; ++y) {
+        for(int x = x0 + 1; x < x0 + ROOM_DRAW_ICON_W - 1; ++x) {
+            front_put(pixels, x, y, mark);
         }
+    }
+}
+
+// Puts a pixel of the bar, never outside it.
+static void front_bar_put(const FrontLayout* layout, uint8_t* pixels, int x, int y, Rgb color) {
+    if((x >= layout->bar_x) && (x < layout->bar_x + layout->bar_w)) {
+        front_put(pixels, x, FRONT_BAR_Y + y, color);
     }
 }
 
 // A dot that runs along the bar while connecting.
-static void front_draw_connecting(const RoomDrawScene* scene, uint8_t* pixels) {
+static void
+    front_draw_connecting(const RoomDrawScene* scene, const FrontLayout* layout, uint8_t* pixels) {
     const int tail = 8;
-    const int head = (int)((scene->frame * 3U) % (FRONT_BAR_W + tail));
+    const int head = (int)((scene->frame * 3U) % (uint32_t)(layout->bar_w + tail));
     for(int i = 0; i < tail; ++i) {
         const Rgb color =
             room_draw_dim((Rgb){200, 200, 210}, (uint32_t)(ROOM_DRAW_FULL * (tail - i) / tail));
         for(int y = 1; y < FRONT_BAR_H - 1; ++y) {
-            front_put(pixels, FRONT_BAR_X + head - i, FRONT_BAR_Y + y, color);
+            front_bar_put(layout, pixels, layout->bar_x + head - i, y, color);
         }
     }
 }
 
-static void front_draw_fault(const RoomDrawScene* scene, uint8_t* pixels) {
+static void
+    front_draw_fault(const RoomDrawScene* scene, const FrontLayout* layout, uint8_t* pixels) {
     const bool is_lit = (scene->state->link != RoomLinkUnpaired) ||
                         ((scene->frame / 5U) % 2U == 0);
-    for(int x = 0; is_lit && (x < FRONT_BAR_W); x += 4) {
+    for(int x = 0; is_lit && (x < layout->bar_w); x += 4) {
         for(int y = 1; y < FRONT_BAR_H - 1; ++y) {
-            front_put(pixels, FRONT_BAR_X + x, FRONT_BAR_Y + y, room_draw_fault);
-            front_put(pixels, FRONT_BAR_X + x + 1, FRONT_BAR_Y + y, room_draw_fault);
+            front_bar_put(layout, pixels, layout->bar_x + x, y, room_draw_fault);
+            front_bar_put(layout, pixels, layout->bar_x + x + 1, y, room_draw_fault);
         }
     }
 }
 
 // The colour knob's scale: whites from warm to cool, or the spectrum, faint,
 // with the current colour lit where it sits.
-static void front_draw_color_scale(const RoomDrawScene* scene, uint8_t* pixels) {
+static void
+    front_draw_color_scale(const RoomDrawScene* scene, const FrontLayout* layout, uint8_t* pixels) {
     const bool is_adjusting = (scene->mode == RoomDrawModeAdjust);
-    const uint32_t span = FRONT_BAR_W - 1;
+    const uint32_t span = (uint32_t)MAX(layout->bar_w - 1, 1);
     const int at = (int)room_draw_color_position(scene, span);
     const uint32_t faint = is_adjusting ? (ROOM_DRAW_FULL * 2U / 5U) : (ROOM_DRAW_FULL / 8U);
     const uint32_t here = is_adjusting ? ROOM_DRAW_FULL : BAR_SELECT;
 
-    for(int x = 0; x < FRONT_BAR_W; ++x) {
+    for(int x = 0; x < layout->bar_w; ++x) {
         const Rgb color = room_draw_scale_color(scene, (uint32_t)x, span);
         const bool is_here = (x >= at - 1) && (x <= at + 1);
         for(int y = 0; y < FRONT_BAR_H; ++y) {
-            front_put(
-                pixels,
-                FRONT_BAR_X + x,
-                FRONT_BAR_Y + y,
-                room_draw_dim(color, is_here ? here : faint));
+            front_bar_put(
+                layout, pixels, layout->bar_x + x, y, room_draw_dim(color, is_here ? here : faint));
         }
     }
 }
@@ -619,49 +727,33 @@ static bool room_draw_is_shade_selected(const RoomDrawScene* scene) {
            room_draw_icon_is_shade(scene->config->targets[scene->selected].icon);
 }
 
-// The end of a shade's bar: closed is a filled window, open a hollow one; both
-// have the roller, part of the blind, along the top.
-static void front_draw_shade_end(uint8_t* pixels, int x0, bool is_open, uint32_t brightness) {
-    const Rgb frame = room_draw_dim(room_draw_shade_frame, brightness);
-    const Rgb blind = room_draw_dim(room_draw_shade_blind, brightness);
-    for(int y = 0; y < FRONT_END_SIZE; ++y) {
-        for(int x = 0; x < FRONT_END_SIZE; ++x) {
-            const bool is_roller = (y == 0);
-            const bool is_edge =
-                !is_roller && ((x == 0) || (x == FRONT_END_SIZE - 1) || (y == FRONT_END_SIZE - 1));
-            const bool is_blind = is_roller || (!is_edge && !is_open);
-            if(is_edge || is_blind) {
-                front_put(pixels, x0 + x, FRONT_BAR_Y + y, is_blind ? blind : frame);
-            }
-        }
-    }
-}
-
-static void front_draw_bar(const RoomDrawScene* scene, uint8_t* pixels) {
+// The selected light's level or colour, under the lights. A shade shows its
+// level on its own symbol instead.
+static void
+    front_draw_bar(const RoomDrawScene* scene, const FrontLayout* layout, uint8_t* pixels) {
     const RoomTargetState* target = &scene->state->targets[scene->selected];
     const uint8_t level = scene->level;
     const bool is_adjusting = (scene->mode == RoomDrawModeAdjust);
 
-    for(int x = 0; x < FRONT_BAR_W; ++x) {
+    for(int x = 0; x < layout->bar_w; ++x) {
         for(int y = 0; y < FRONT_BAR_H; ++y) {
-            front_put(pixels, FRONT_BAR_X + x, FRONT_BAR_Y + y, room_draw_track);
+            front_bar_put(layout, pixels, layout->bar_x + x, y, room_draw_track);
         }
     }
 
     if(scene->state->link == RoomLinkConnecting) {
-        front_draw_connecting(scene, pixels);
+        front_draw_connecting(scene, layout, pixels);
         return;
     }
     if(scene->state->link != RoomLinkOnline) {
-        front_draw_fault(scene, pixels);
+        front_draw_fault(scene, layout, pixels);
         return;
     }
-    if(!target->is_known) {
+    if(!target->is_known || front_is_shade(scene->config, scene->selected)) {
         return;
     }
-
     if(scene->is_color_part) {
-        front_draw_color_scale(scene, pixels);
+        front_draw_color_scale(scene, layout, pixels);
         return;
     }
 
@@ -669,54 +761,23 @@ static void front_draw_bar(const RoomDrawScene* scene, uint8_t* pixels) {
     Rgb fill;
     room_draw_target_colors(scene, scene->selected, level, &line, &fill);
 
-    // A shade's bar runs from closed, on the left, to open, on the right, with
-    // a small symbol for each at its ends.
-    int bar_x = FRONT_BAR_X;
-    int bar_w = FRONT_BAR_W;
-    if(room_draw_is_shade_selected(scene)) {
-        const uint32_t end_brightness = is_adjusting ? ROOM_DRAW_FULL : (ROOM_DRAW_FULL / 2U);
-        bar_x += FRONT_END_SIZE + 1;
-        bar_w -= 2 * (FRONT_END_SIZE + 1);
-        for(int x = 0; x < FRONT_END_SIZE + 1; ++x) {
-            for(int y = 0; y < FRONT_BAR_H; ++y) {
-                front_put(pixels, FRONT_BAR_X + x, FRONT_BAR_Y + y, (Rgb){0, 0, 0});
-                front_put(
-                    pixels, FRONT_BAR_X + FRONT_BAR_W - 1 - x, FRONT_BAR_Y + y, (Rgb){0, 0, 0});
-            }
-        }
-        front_draw_shade_end(pixels, FRONT_BAR_X, false, end_brightness);
-        front_draw_shade_end(
-            pixels, FRONT_BAR_X + FRONT_BAR_W - FRONT_END_SIZE, true, end_brightness);
-    }
-
     // Brighter towards the end of the fill, which is where the knob acts.
     const int width =
-        (level == 0) ? 0 : MAX(1, (int)((level * (uint32_t)bar_w + 50U) / ROOM_DRAW_LEVEL_MAX));
+        (level == 0) ?
+            0 :
+            MAX(1, (int)((level * (uint32_t)layout->bar_w + 50U) / ROOM_DRAW_LEVEL_MAX));
     const uint32_t peak = is_adjusting ? BAR_ADJUST : BAR_SELECT;
     for(int x = 0; x < width; ++x) {
         const uint32_t brightness =
             room_draw_lerp(peak / 3U, peak, (uint32_t)x, (uint32_t)MAX(width - 1, 1));
         for(int y = 0; y < FRONT_BAR_H; ++y) {
-            front_put(pixels, bar_x + x, FRONT_BAR_Y + y, room_draw_dim(fill, brightness));
+            front_bar_put(layout, pixels, layout->bar_x + x, y, room_draw_dim(fill, brightness));
         }
     }
     if(is_adjusting && (width > 0)) {
         for(int y = 0; y < FRONT_BAR_H; ++y) {
-            front_put(pixels, bar_x + width - 1, FRONT_BAR_Y + y, (Rgb){255, 255, 255});
+            front_bar_put(layout, pixels, layout->bar_x + width - 1, y, (Rgb){255, 255, 255});
         }
-    }
-
-    // A moving shade blinks an arrow at the end of the bar.
-    const bool is_blink_on = (scene->frame % ROOM_DRAW_FPS) < (ROOM_DRAW_FPS * 6U / 10U);
-    if((target->motion != RoomMotionStill) && is_blink_on) {
-        front_art(
-            pixels,
-            bar_x + bar_w - 5,
-            FRONT_BAR_Y + 1,
-            room_draw_arrow_up,
-            3,
-            (Rgb){255, 255, 255},
-            target->motion == RoomMotionDown);
     }
 }
 
@@ -725,8 +786,10 @@ void room_draw_front(const RoomDrawScene* scene, uint8_t* pixels) {
 
     // The screensaver is the time alone, drawn by a label.
     if(scene->mode != RoomDrawModeIdle) {
-        front_draw_icons(scene, pixels);
-        front_draw_bar(scene, pixels);
+        FrontLayout layout;
+        front_layout(scene->config, &layout);
+        front_draw_icons(scene, &layout, pixels);
+        front_draw_bar(scene, &layout, pixels);
     }
 }
 

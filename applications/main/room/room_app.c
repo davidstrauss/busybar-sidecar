@@ -374,7 +374,13 @@ static void room_app_turn(RoomApp* instance, int direction) {
     } else if(instance->mode == RoomDrawModeAdjust) {
         const bool is_fast = room_app_ms_since(instance->last_knob_tick) < ROOM_APP_KNOB_FAST_MS;
         const int step = is_fast ? ROOM_APP_STEP_FAST : ROOM_APP_STEP;
-        const int level = CLAMP((int)instance->level + direction * step, ROOM_APP_LEVEL_MAX, 0);
+        // A shade's level is how open it is: clockwise lowers it, closing it.
+        const RoomIcon icon = instance->config.targets[instance->selected].icon;
+        const bool is_shade = instance->state.targets[instance->selected].is_shade ||
+                              (icon == RoomIconShadeLeft) || (icon == RoomIconShadeRight) ||
+                              (icon == RoomIconShades);
+        const int change = (is_shade ? -direction : direction) * step;
+        const int level = CLAMP((int)instance->level + change, ROOM_APP_LEVEL_MAX, 0);
 
         instance->last_knob_tick = furi_get_tick();
         if(level != instance->level) {

@@ -262,7 +262,9 @@ void sys_arch_netconn_sem_free(void) {
         sys_sem_t* sem = ret;
         sys_sem_free(sem);
         mem_free(sem);
-        furi_thread_local_storage_pointer_set(NULL, FURI_THREAD_LOCAL_SEM_INDEX, sem);
+        // Forget it, so that the next netconn_thread_init() in this thread
+        // allocates a new one instead of reusing freed memory.
+        furi_thread_local_storage_pointer_set(NULL, FURI_THREAD_LOCAL_SEM_INDEX, NULL);
     }
 }
 

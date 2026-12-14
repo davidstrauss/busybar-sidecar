@@ -5,18 +5,11 @@
 
 #include <wiim/wiim_client.h>
 #include <wiim/wiim_discovery.h>
+#include <wiim/wiim_scan.h>
 
 #include <storage/storage.h>
-#include <network/network.h>
-#include <lwip/tcpip.h>
-#include <lwip/apps/mdns.h>
 
 #define TAG "WiimCli"
-
-#define WIIM_CLI_SCAN_DURATION_MS (3000U)
-#define WIIM_CLI_SCAN_REPEAT_MS   (1000U)
-#define WIIM_CLI_SCAN_STEP_MS     (100U)
-#define WIIM_CLI_SCAN_QUERIES     (2U)
 
 #define WIIM_CLI_MS_PER_SECOND  (1000U)
 #define WIIM_CLI_TRACE_DIR_PATH EXT_PATH("apps_data/wiim")
@@ -149,99 +142,31 @@ static void wiim_cli_print_trust(WiimCli* instance) {
     }
 }
 
-// Runs in the lwIP thread with the core lock held.
-static void wiim_cli_mdns_result_callback(
-    struct mdns_answer* answer,
-    const char* varpart,
-    int varlen,
-    int flags,
-    void* arg) {
-    WiimDiscovery* discovery = arg;
-    wiim_discovery_add_record(
-        discovery,
-        answer->info.type,
-        (const uint8_t*)varpart,
-        (varlen > 0) ? (size_t)varlen : 0,
-        (flags & MDNS_SEARCH_RESULT_FIRST) != 0,
-        (flags & MDNS_SEARCH_RESULT_LAST) != 0);
+static bool wiim_cli_scan_should_stop_callback(void* context) {
+    WiimCli* instance = context;
+    return cli_is_pipe_broken_or_is_etx_next_char(instance->pipe);
 }
 
-// Sends a new query, replacing the previous one. Takes the core lock.
-static bool wiim_cli_mdns_query(WiimDiscovery* discovery, uint8_t* request_id, bool is_searching) {
-    LOCK_TCPIP_CORE();
-
-    if(is_searching) {
-        mdns_search_stop(*request_id);
-    }
-
-    struct netif* netif = network_find_netif(NetworkNetifWifi);
-    const bool is_connected = (netif != NULL) && netif_is_up(netif) && netif_is_link_up(netif) &&
-                              !ip4_addr_isany(netif_ip4_addr(netif));
-    const err_t err = is_connected ? mdns_search_service(
-                                         NULL,
-                                         WIIM_DISCOVERY_SERVICE,
-                                         DNSSD_PROTO_TCP,
-                                         netif,
-                                         wiim_cli_mdns_result_callback,
-                                         discovery,
-                                         request_id) :
-                                     ERR_IF;
-
-    UNLOCK_TCPIP_CORE();
-
-    if(!is_connected) {
-        printf("Wi-Fi is not connected; discovery only works over Wi-Fi\r\n");
-    } else if(err != ERR_OK) {
-        printf("mDNS search failed (lwIP error %d)\r\n", err);
-    }
-
-    return err == ERR_OK;
-}
-
-// Queries twice, a second apart, and collects answers for
-// WIIM_CLI_SCAN_DURATION_MS. Returns false if the search could not start or
-// was cancelled.
+// Collects answers for about three seconds. Returns false if the search could
+// not start or was cancelled.
 static bool wiim_cli_scan(WiimCli* instance, WiimDiscovery* discovery) {
     wiim_discovery_reset(discovery);
 
     printf("Searching the Wi-Fi network for WiiM players (Ctrl+C cancels)\r\n");
     fflush(stdout);
 
-    uint8_t request_id = 0;
-    bool is_searching = false;
-    bool is_failed = false;
-    bool is_cancelled = false;
+    const WiimScanStatus status =
+        wiim_scan(discovery, wiim_cli_scan_should_stop_callback, instance);
 
-    for(uint32_t elapsed_ms = 0;
-        (elapsed_ms < WIIM_CLI_SCAN_DURATION_MS) && !is_failed && !is_cancelled;
-        elapsed_ms += WIIM_CLI_SCAN_STEP_MS) {
-        const bool is_query_due = ((elapsed_ms % WIIM_CLI_SCAN_REPEAT_MS) == 0) &&
-                                  ((elapsed_ms / WIIM_CLI_SCAN_REPEAT_MS) < WIIM_CLI_SCAN_QUERIES);
-        if(is_query_due) {
-            is_searching = wiim_cli_mdns_query(discovery, &request_id, is_searching);
-            is_failed = !is_searching;
-        }
-
-        if(!is_failed) {
-            furi_delay_ms(WIIM_CLI_SCAN_STEP_MS);
-            is_cancelled = cli_is_pipe_broken_or_is_etx_next_char(instance->pipe);
-        }
-    }
-
-    if(is_searching) {
-        LOCK_TCPIP_CORE();
-        mdns_search_stop(request_id);
-        UNLOCK_TCPIP_CORE();
-    }
-
-    // No answer is delivered after the stop, so the list is ours again.
-    wiim_discovery_finish(discovery);
-
-    if(is_cancelled) {
+    if(status == WiimScanStatusNoWifi) {
+        printf("Wi-Fi is not connected; discovery only works over Wi-Fi\r\n");
+    } else if(status == WiimScanStatusFailed) {
+        printf("mDNS search failed\r\n");
+    } else if(status == WiimScanStatusCancelled) {
         printf("Cancelled\r\n");
     }
 
-    return !is_failed && !is_cancelled;
+    return status == WiimScanStatusOk;
 }
 
 static void wiim_cli_print_players(const WiimDiscovery* discovery) {

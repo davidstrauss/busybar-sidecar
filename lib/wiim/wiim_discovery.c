@@ -18,8 +18,7 @@ typedef struct {
     size_t size;
 } WiimDiscoveryLabel;
 
-static const char* const wiim_discovery_service_labels[WIIM_DISCOVERY_LABELS - 1] = {
-    WIIM_DISCOVERY_SERVICE,
+static const char* const wiim_discovery_suffix_labels[WIIM_DISCOVERY_LABELS - 2] = {
     "_tcp",
     "local",
 };
@@ -80,8 +79,9 @@ static void wiim_discovery_on_ptr(WiimDiscovery* instance, const uint8_t* data, 
     WiimDiscoveryLabel labels[WIIM_DISCOVERY_LABELS];
     bool is_player = !instance->is_pending_player && wiim_discovery_split(data, size, labels);
 
-    for(size_t i = 1; is_player && (i < WIIM_DISCOVERY_LABELS); ++i) {
-        is_player = wiim_discovery_label_equals(&labels[i], wiim_discovery_service_labels[i - 1]);
+    is_player = is_player && wiim_discovery_label_equals(&labels[1], instance->service);
+    for(size_t i = 2; is_player && (i < WIIM_DISCOVERY_LABELS); ++i) {
+        is_player = wiim_discovery_label_equals(&labels[i], wiim_discovery_suffix_labels[i - 2]);
     }
 
     if(is_player) {
@@ -127,8 +127,14 @@ static void wiim_discovery_commit(WiimDiscovery* instance) {
 }
 
 void wiim_discovery_reset(WiimDiscovery* instance) {
+    wiim_discovery_reset_for_service(instance, WIIM_DISCOVERY_SERVICE);
+}
+
+void wiim_discovery_reset_for_service(WiimDiscovery* instance, const char* service) {
     furi_check(instance);
+    furi_check(service);
     memset(instance, 0, sizeof(WiimDiscovery));
+    instance->service = service;
 }
 
 void wiim_discovery_add_record(

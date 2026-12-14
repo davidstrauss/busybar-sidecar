@@ -41,6 +41,7 @@ typedef struct {
     size_t count; /**< Number of valid entries in @c players. */
     WiimDiscoveryPlayer pending; /**< Player of the current frame. */
     bool is_pending_player; /**< The current frame named a player. */
+    const char* service; /**< DNS-SD service matched, @ref WIIM_DISCOVERY_SERVICE by default. */
 } WiimDiscovery;
 
 /**
@@ -49,6 +50,17 @@ typedef struct {
  * @param[out] instance collector to clear
  */
 void wiim_discovery_reset(WiimDiscovery* instance);
+
+/**
+ * @brief Forget all players and collect another DNS-SD service instead.
+ *
+ * Lets the collector find other devices the same way, e.g. Lutron
+ * processors (`_lutron`).
+ *
+ * @param[out] instance collector to clear
+ * @param[in] service service name without `._tcp`, kept by reference
+ */
+void wiim_discovery_reset_for_service(WiimDiscovery* instance, const char* service);
 
 /**
  * @brief Add one record of an mDNS answer frame.

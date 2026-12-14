@@ -13,6 +13,8 @@
 #define ROOM_HUE_LIGHTS_MAX      (ROOM_CONFIG_TARGETS_MAX * ROOM_CONFIG_HUE_MAX)
 #define ROOM_HUE_STEP_MS         (50U)
 #define ROOM_HUE_RETRY_MS        (5000U)
+#define ROOM_HUE_GRACE_MS        (30000U) // failures this soon still show "connecting"
+#define ROOM_HUE_GRACE_RETRY_MS  (2000U)
 #define ROOM_HUE_REFRESH_MS      (15000U) // polling, when the event stream is unavailable
 #define ROOM_HUE_STREAM_MS       (10U * 60U * 1000U) // reopened, with a full read, this often
 #define ROOM_HUE_STREAM_RETRY_MS (60000U) // after the stream failed, poll this long
@@ -62,6 +64,7 @@ struct RoomHue {
     RoomHueLight lights[ROOM_HUE_LIGHTS_MAX];
     size_t light_count;
     RoomLink link; // guarded by the mutex
+    uint32_t trying_since_tick; // thread: start, or when the link was last lost
 
     // Thread only
     LanHttp* http;
@@ -456,6 +459,17 @@ static bool room_hue_stream(RoomHue* instance) {
     return is_ok;
 }
 
+// Soon after starting, or after losing the link, Wi-Fi may still be coming up:
+// a failure then is shown as still connecting, and retried sooner.
+static bool room_hue_is_patient(RoomHue* instance) {
+    return room_hue_ms_since(instance->trying_since_tick) < ROOM_HUE_GRACE_MS;
+}
+
+static void room_hue_fail(RoomHue* instance) {
+    room_hue_set_link(
+        instance, room_hue_is_patient(instance) ? RoomLinkConnecting : RoomLinkOffline);
+}
+
 static void room_hue_session(RoomHue* instance) {
     if(!hue_bridge_load(instance->bridge)) {
         room_hue_set_link(instance, RoomLinkUnpaired);
@@ -463,7 +477,7 @@ static void room_hue_session(RoomHue* instance) {
     }
 
     if(!room_hue_refresh(instance)) {
-        room_hue_set_link(instance, RoomLinkOffline);
+        room_hue_fail(instance);
         return;
     }
     room_hue_set_link(instance, RoomLinkOnline);
@@ -501,7 +515,8 @@ static void room_hue_session(RoomHue* instance) {
     }
 
     if(!room_hue_is_stopping()) {
-        room_hue_set_link(instance, RoomLinkOffline);
+        instance->trying_since_tick = furi_get_tick();
+        room_hue_fail(instance);
     }
 }
 
@@ -518,7 +533,8 @@ static int32_t room_hue_thread(void* context) {
 
     do {
         room_hue_session(instance);
-    } while(room_hue_wait(ROOM_HUE_RETRY_MS));
+    } while(room_hue_wait(
+        room_hue_is_patient(instance) ? ROOM_HUE_GRACE_RETRY_MS : ROOM_HUE_RETRY_MS));
 
     hue_events_free(instance->events);
     furi_string_free(instance->error);
@@ -559,6 +575,7 @@ RoomHue* room_hue_alloc(const RoomConfig* config, RoomHueCallback callback, void
     instance->context = context;
     instance->mutex = furi_mutex_alloc(FuriMutexTypeNormal);
     instance->link = RoomLinkConnecting;
+    instance->trying_since_tick = furi_get_tick();
 
     for(size_t t = 0; t < config->target_count; ++t) {
         for(size_t i = 0; i < config->targets[t].hue_count; ++i) {

@@ -11,6 +11,8 @@
 #define ROOM_WORKER_ZONES_MAX          (64U)
 #define ROOM_WORKER_POLL_MS            (40U)
 #define ROOM_WORKER_RETRY_MS           (5000U)
+#define ROOM_WORKER_GRACE_MS           (30000U) // failures this soon still show "connecting"
+#define ROOM_WORKER_GRACE_RETRY_MS     (2000U)
 #define ROOM_WORKER_CONNECT_TIMEOUT_MS (20000U)
 #define ROOM_WORKER_READ_TIMEOUT_MS    (8000U)
 #define ROOM_WORKER_REFRESH_MS         (5000U)
@@ -80,6 +82,7 @@ struct RoomWorker {
     FuriString* error;
     bool is_subscribed;
     uint32_t last_refresh_tick;
+    uint32_t trying_since_tick; // start, or when the link was last lost
 };
 
 static void room_worker_notify(RoomWorker* instance) {
@@ -477,6 +480,17 @@ static void room_worker_wait(RoomWorker* instance, uint32_t duration_ms) {
     }
 }
 
+// Soon after starting, or after losing the link, Wi-Fi may still be coming up:
+// a failure then is shown as still connecting, and retried sooner.
+static bool room_worker_is_patient(RoomWorker* instance) {
+    return room_worker_ms_since(instance->trying_since_tick) < ROOM_WORKER_GRACE_MS;
+}
+
+static void room_worker_fail(RoomWorker* instance) {
+    room_worker_set_link(
+        instance, room_worker_is_patient(instance) ? RoomLinkConnecting : RoomLinkOffline);
+}
+
 static void room_worker_session(RoomWorker* instance) {
     if(instance->zone_count == 0) {
         // Hue only: its own thread keeps the link.
@@ -484,7 +498,9 @@ static void room_worker_session(RoomWorker* instance) {
         return;
     }
 
-    room_worker_set_link(instance, RoomLinkConnecting);
+    if(room_worker_is_patient(instance)) {
+        room_worker_set_link(instance, RoomLinkConnecting);
+    }
 
     if(!lutron_pairing_load(instance->pairing)) {
         room_worker_set_link(instance, RoomLinkUnpaired);
@@ -499,12 +515,12 @@ static void room_worker_session(RoomWorker* instance) {
            &instance->tls,
            ROOM_WORKER_CONNECT_TIMEOUT_MS)) {
         FURI_LOG_W(TAG, "Connecting failed: %s", lutron_leap_get_error(instance->leap));
-        room_worker_set_link(instance, RoomLinkOffline);
+        room_worker_fail(instance);
         return;
     }
 
     if(!room_worker_read_zones(instance)) {
-        room_worker_set_link(instance, RoomLinkOffline);
+        room_worker_fail(instance);
         return;
     }
     room_worker_subscribe(instance);
@@ -527,7 +543,8 @@ static void room_worker_session(RoomWorker* instance) {
 
     if(!room_worker_is_stopping()) {
         FURI_LOG_W(TAG, "Session ended: %s", lutron_leap_get_error(instance->leap));
-        room_worker_set_link(instance, RoomLinkOffline);
+        instance->trying_since_tick = furi_get_tick();
+        room_worker_fail(instance);
     }
 }
 
@@ -545,7 +562,10 @@ static int32_t room_worker_thread(void* context) {
         lutron_leap_close(instance->leap);
 
         if(!room_worker_is_stopping() && (instance->zone_count > 0)) {
-            room_worker_wait(instance, ROOM_WORKER_RETRY_MS);
+            room_worker_wait(
+                instance,
+                room_worker_is_patient(instance) ? ROOM_WORKER_GRACE_RETRY_MS :
+                                                   ROOM_WORKER_RETRY_MS);
         }
     }
 
@@ -587,6 +607,7 @@ RoomWorker*
     instance->context = context;
     instance->mutex = furi_mutex_alloc(FuriMutexTypeNormal);
     instance->link = RoomLinkConnecting;
+    instance->trying_since_tick = furi_get_tick();
 
     for(size_t t = 0; t < config->target_count; ++t) {
         RoomWorkerTarget* target = &instance->targets[t];

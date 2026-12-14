@@ -106,6 +106,23 @@ bool room_config_load(RoomConfig* out, FuriString* error);
  */
 bool room_config_save(const RoomConfig* config);
 
+/**
+ * @brief Read a room from JSON text, in the file's form.
+ *
+ * @param[out] error why it is not valid
+ * @return true if it is valid
+ */
+bool room_config_parse_text(const char* text, size_t size, RoomConfig* out, FuriString* error);
+
+/** The room as compact JSON text, in the file's form; false if out of memory. */
+bool room_config_to_text(const RoomConfig* config, FuriString* out);
+
+/** A symbol's name in the file: "shade_left", "bed", ... */
+const char* room_config_get_icon_name(RoomIcon icon);
+
+/** When the front display turns off, as named in the file: "never", ... */
+const char* room_config_get_front_off_name(RoomFrontOff front_off);
+
 /** Words for a symbol, for menus: "Left shade", "Bed", ... */
 const char* room_config_get_icon_label(RoomIcon icon);
 

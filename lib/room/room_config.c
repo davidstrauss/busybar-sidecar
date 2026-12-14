@@ -8,7 +8,7 @@
 
 #define ROOM_CONFIG_DIR_PATH  EXT_PATH("apps_data/room")
 #define ROOM_CONFIG_FILE_PATH ROOM_CONFIG_DIR_PATH "/room.json"
-#define ROOM_CONFIG_FILE_MAX  (8U * 1024U)
+#define ROOM_CONFIG_FILE_MAX  (16U * 1024U) // every device named and placed
 #define ROOM_CONFIG_READ_SIZE (256U)
 
 #define ROOM_CONFIG_KELVIN_MIN   (1400)
@@ -303,9 +303,7 @@ static cJSON* room_config_target_to_json(const RoomTarget* target) {
     return item;
 }
 
-bool room_config_save(const RoomConfig* config) {
-    furi_check(config);
-
+static cJSON* room_config_to_json(const RoomConfig* config) {
     cJSON* json = cJSON_CreateObject();
     cJSON* targets = cJSON_AddArrayToObject(json, "targets");
     for(size_t i = 0; i < config->target_count; ++i) {
@@ -320,7 +318,51 @@ bool room_config_save(const RoomConfig* config) {
     cJSON_AddNumberToObject(json, "idle_seconds", config->idle_seconds);
     furi_check(config->front_off < RoomFrontOffCount);
     cJSON_AddStringToObject(json, "front_off", room_config_front_off_names[config->front_off]);
+    return json;
+}
 
+bool room_config_parse_text(const char* text, size_t size, RoomConfig* out, FuriString* error) {
+    furi_check(text);
+    furi_check(out);
+    furi_check(error);
+
+    cJSON* json = cJSON_ParseWithLength(text, size);
+    bool is_parsed = false;
+    if(!cJSON_IsObject(json)) {
+        furi_string_set_str(error, "Not a JSON object");
+    } else {
+        is_parsed = room_config_parse(json, out, error);
+    }
+    cJSON_Delete(json);
+    return is_parsed;
+}
+
+bool room_config_to_text(const RoomConfig* config, FuriString* out) {
+    furi_check(config);
+    furi_check(out);
+
+    cJSON* json = room_config_to_json(config);
+    char* text = cJSON_PrintUnformatted(json);
+    cJSON_Delete(json);
+    furi_string_set_str(out, (text != NULL) ? text : "");
+    cJSON_free(text);
+    return text != NULL;
+}
+
+const char* room_config_get_icon_name(RoomIcon icon) {
+    furi_check(icon < RoomIconCount);
+    return room_config_icon_names[icon];
+}
+
+const char* room_config_get_front_off_name(RoomFrontOff front_off) {
+    furi_check(front_off < RoomFrontOffCount);
+    return room_config_front_off_names[front_off];
+}
+
+bool room_config_save(const RoomConfig* config) {
+    furi_check(config);
+
+    cJSON* json = room_config_to_json(config);
     char* text = cJSON_Print(json);
     cJSON_Delete(json);
     if(text == NULL) {

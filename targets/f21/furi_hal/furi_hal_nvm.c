@@ -43,6 +43,21 @@ static_assert(
 
 static volatile NvmData* nvm_storage = (NvmData*)(&__bkp_start__);
 
+// The crash record lives well past NvmData, so NvmData can grow without
+// migrating it.
+#define NVM_CRASH_OFFSET (1024U)
+#define NVM_CRASH_MAGIC  (0xC4A5B001U)
+
+typedef struct {
+    uint32_t magic;
+    FuriHalNvmCrashRecord record;
+} NvmCrash;
+
+static_assert(sizeof(NvmData) <= NVM_CRASH_OFFSET, "NvmData overlaps the crash record");
+static_assert(NVM_CRASH_OFFSET + sizeof(NvmCrash) <= 2048, "Crash record exceeds BKPSRAM");
+
+static NvmCrash* const nvm_crash = (NvmCrash*)((uintptr_t)&__bkp_start__ + NVM_CRASH_OFFSET);
+
 static volatile bool nvm_was_reset;
 
 static const NvmMigration nvm_migrations[];
@@ -140,6 +155,26 @@ void furi_hal_nvm_init(void) {
 
 void furi_hal_nvm_set_fault_data(uint32_t value) {
     nvm_storage->fault_data = value;
+}
+
+void furi_hal_nvm_store_crash_record(const FuriHalNvmCrashRecord* record) {
+    nvm_crash->record = *record;
+    nvm_crash->magic = NVM_CRASH_MAGIC;
+}
+
+bool furi_hal_nvm_get_crash_record(FuriHalNvmCrashRecord* record) {
+    const bool is_recorded = (nvm_crash->magic == NVM_CRASH_MAGIC);
+    if(is_recorded) {
+        *record = nvm_crash->record;
+        record->message = nvm_storage->fault_data;
+        record->thread[FURI_HAL_NVM_CRASH_THREAD_SIZE - 1] = '\0';
+    }
+    return is_recorded;
+}
+
+void furi_hal_nvm_clear_crash_record(void) {
+    nvm_crash->magic = 0;
+    nvm_storage->fault_data = 0;
 }
 
 void furi_hal_nvm_store_switch_pos(uint32_t pos) {

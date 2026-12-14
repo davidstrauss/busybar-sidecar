@@ -17,6 +17,8 @@
 #define ROOM_WORKER_READ_TIMEOUT_MS    (8000U)
 #define ROOM_WORKER_REFRESH_MS         (5000U)
 #define ROOM_WORKER_SHADE_RESET_MS     (90000U)
+#define ROOM_WORKER_GOAL_MS            (120000U) // a shade's goal is dropped after this long
+#define ROOM_WORKER_GOAL_SLACK         (2U) // a shade this close to its goal has reached it
 #define ROOM_WORKER_SEND_MS            (300U) // at most one level, one colour per target this often
 #define ROOM_WORKER_URL_SIZE           (48)
 #define ROOM_WORKER_FLAG_STOP          (1U << 0)
@@ -61,6 +63,11 @@ typedef struct {
     uint32_t color_sent_tick;
     bool has_sent_level;
     bool has_sent_color;
+
+    // A shade's level sent but not yet reported reached.
+    bool has_goal;
+    uint8_t goal_level;
+    uint32_t goal_tick;
 
     RoomShadeStep shade_step;
     uint32_t last_press_tick;
@@ -284,12 +291,18 @@ static void room_worker_subscribe(RoomWorker* instance) {
 static void room_worker_post_level(RoomWorker* instance, size_t target_index, uint8_t level) {
     RoomWorkerTarget* target = &instance->targets[target_index];
 
+    bool is_shade = false;
     for(size_t i = 0; i < target->zone_count; ++i) {
         RoomZone* zone = &instance->zones[target->zones[i]];
         lutron_zone_post(instance->leap, zone->id, lutron_zone_make_level_body(zone->kind, level));
 
+        // A light is where it was sent at once; a shade takes a while, and
+        // its level stays what the processor reports, with the goal beside it.
         furi_mutex_acquire(instance->mutex, FuriWaitForever);
-        zone->level = level;
+        is_shade = is_shade || zone->is_shade;
+        if(!zone->is_shade) {
+            zone->level = level;
+        }
         furi_mutex_release(instance->mutex);
     }
 
@@ -298,6 +311,9 @@ static void room_worker_post_level(RoomWorker* instance, size_t target_index, ui
     furi_mutex_acquire(instance->mutex, FuriWaitForever);
     target->shade_step = RoomShadeStepDown;
     target->motion = RoomMotionStill;
+    target->has_goal = is_shade;
+    target->goal_level = level;
+    target->goal_tick = furi_get_tick();
     furi_mutex_release(instance->mutex);
 }
 
@@ -338,6 +354,7 @@ static void room_worker_press_shade(RoomWorker* instance, RoomWorkerTarget* targ
                                                    RoomMotionStill;
     target->shade_step = (RoomShadeStep)((step + 1) % RoomShadeStepCount);
     target->last_press_tick = furi_get_tick();
+    target->has_goal = false; // moving or stopped by hand: no level to reach
     furi_mutex_release(instance->mutex);
 
     for(size_t i = 0; i < target->zone_count; ++i) {
@@ -712,6 +729,16 @@ void room_worker_get_state(RoomWorker* instance, RoomState* out) {
         state->has_hue = room_worker_target_has_hue(instance, target);
         state->level = (uint8_t)room_worker_target_level(instance, target);
         state->motion = target->motion;
+
+        // A shade's goal lasts until it is reported reached, or for a while.
+        RoomWorkerTarget* goal = &instance->targets[t];
+        const uint32_t distance = (uint32_t)abs((int)state->level - (int)goal->goal_level);
+        if(goal->has_goal && ((distance <= ROOM_WORKER_GOAL_SLACK) ||
+                              (room_worker_ms_since(goal->goal_tick) > ROOM_WORKER_GOAL_MS))) {
+            goal->has_goal = false;
+        }
+        state->has_goal = goal->has_goal;
+        state->goal_level = goal->goal_level;
     }
 
     furi_mutex_release(instance->mutex);

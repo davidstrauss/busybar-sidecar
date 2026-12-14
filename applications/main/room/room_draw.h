@@ -28,7 +28,7 @@ extern "C" {
 
 /** What the knob does. */
 typedef enum {
-    RoomDrawModeSelect, /**< The knob picks a target, or a part of one. */
+    RoomDrawModeSelect, /**< The knob picks a target. */
     RoomDrawModeAdjust, /**< The knob sets the selected target's level or colour. */
     RoomDrawModeIdle, /**< Screensaver: only what is on is shown, faintly. */
 } RoomDrawMode;
@@ -40,7 +40,7 @@ typedef struct {
     size_t selected;
     RoomDrawMode mode;
     uint8_t level; /**< Level shown for the selected target. */
-    /** The colour half of the selected target is selected, not its brightness half. */
+    /** Adjusting: the knob sets the selected light's colour, not its brightness. */
     bool is_color_part;
     RoomColor color; /**< Colour shown for the selected target. */
     uint32_t kelvin_min; /**< Warmest white the colour knob reaches. */
@@ -51,7 +51,7 @@ typedef struct {
 /**
  * @brief Whether a target has a colour to set, besides its brightness.
  *
- * Such a target is selected in two halves: brightness, then colour.
+ * Pressing such a target twice sets its colour after its brightness.
  *
  * @param[in] target the target's state
  * @return true for lights that take a colour temperature or a hue

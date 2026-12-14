@@ -45,7 +45,9 @@ typedef struct {
     bool is_known; /**< Statuses have been read. */
     bool is_shade; /**< Moving loads, not lights. */
     bool has_kelvin; /**< Some light takes a colour temperature. */
-    uint8_t level; /**< Lights: the brightest zone; shades: the average. */
+    uint8_t level; /**< Lights: the brightest zone; shades: the average, as reported. */
+    bool has_goal; /**< Shades: sent to a level they have not reported reaching yet. */
+    uint8_t goal_level; /**< That level. */
     uint16_t kelvin; /**< Colour temperature, 0 if unknown. */
     RoomMotion motion;
     bool has_hue; /**< Some light takes a colour from the spectrum (Ketra, Hue colour). */

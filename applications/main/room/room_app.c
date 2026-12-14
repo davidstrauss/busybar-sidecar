@@ -332,12 +332,18 @@ static void room_app_redraw(RoomApp* instance) {
 
 // Behaviour
 
+// The level the knob starts from: where a shade is going, if it is on its way.
+static uint8_t room_app_target_level(RoomApp* instance, size_t index) {
+    const RoomTargetState* target = &instance->state.targets[index];
+    return target->has_goal ? target->goal_level : target->level;
+}
+
 static void room_app_follow_state(RoomApp* instance) {
     const bool is_knob_recent = room_app_ms_since(instance->last_knob_tick) <
                                 ROOM_APP_KNOB_HOLD_MS;
     const bool is_held = (instance->mode == RoomDrawModeAdjust) && is_knob_recent;
     if(!is_held || instance->is_color_part) {
-        instance->level = instance->state.targets[instance->selected].level;
+        instance->level = room_app_target_level(instance, instance->selected);
     }
     if(!is_held || !instance->is_color_part) {
         instance->color = room_app_target_color(instance, instance->selected);
@@ -349,22 +355,12 @@ static void room_app_follow_state(RoomApp* instance) {
 
 static void room_app_turn(RoomApp* instance, int direction) {
     if(instance->mode == RoomDrawModeSelect) {
-        // A colour light is two stops: its brightness, then its colour.
+        // One stop per target; a colour light's colour is reached by pressing
+        // twice (see room_app_handle_input()).
         const int last = (int)instance->config.target_count - 1;
-        const bool has_color = room_app_has_color(instance, instance->selected);
-        if((direction > 0) && has_color && !instance->is_color_part) {
-            instance->is_color_part = true;
-        } else if((direction < 0) && instance->is_color_part) {
-            instance->is_color_part = false;
-        } else {
-            const int next = CLAMP((int)instance->selected + direction, last, 0);
-            if(next != (int)instance->selected) {
-                instance->selected = (size_t)next;
-                instance->is_color_part = (direction < 0) &&
-                                          room_app_has_color(instance, instance->selected);
-            }
-        }
-        instance->level = instance->state.targets[instance->selected].level;
+        instance->selected = (size_t)CLAMP((int)instance->selected + direction, last, 0);
+        instance->is_color_part = false;
+        instance->level = room_app_target_level(instance, instance->selected);
         instance->color = room_app_target_color(instance, instance->selected);
     } else if(instance->is_color_part) {
         const bool is_fast = room_app_ms_since(instance->last_knob_tick) < ROOM_APP_KNOB_FAST_MS;
@@ -431,13 +427,25 @@ static void room_app_handle_input(RoomApp* instance, const InputEvent* event) {
     } else if(event->type != InputTypeShort) {
         // Held buttons repeat only the knob.
     } else if(event->key == InputKeyOk) {
-        instance->mode = (instance->mode == RoomDrawModeAdjust) ? RoomDrawModeSelect :
-                                                                  RoomDrawModeAdjust;
+        // Pressed once: set the level. Pressed again on a colour light: set
+        // its colour, and again its level, and so on. Back stops setting.
+        if(instance->mode != RoomDrawModeAdjust) {
+            instance->mode = RoomDrawModeAdjust;
+            instance->is_color_part = false;
+        } else if(room_app_has_color(instance, instance->selected)) {
+            instance->is_color_part = !instance->is_color_part;
+        } else {
+            instance->mode = RoomDrawModeSelect;
+        }
     } else if(event->key == InputKeyStart) {
         room_worker_press(instance->worker, instance->selected);
     } else if(event->key == InputKeyBack) {
         instance->mode = (instance->mode == RoomDrawModeAdjust) ? RoomDrawModeSelect :
                                                                   RoomDrawModeIdle;
+    }
+    // The colour is set only while adjusting.
+    if(instance->mode != RoomDrawModeAdjust) {
+        instance->is_color_part = false;
     }
 }
 
@@ -467,6 +475,9 @@ static void room_app_tick_callback(void* context) {
     }
     if((instance->mode != RoomDrawModeIdle) && (idle_ms > instance->config.idle_seconds * 1000U)) {
         instance->mode = RoomDrawModeIdle;
+    }
+    if(instance->mode != RoomDrawModeAdjust) {
+        instance->is_color_part = false;
     }
     if(!instance->is_front_off && !instance->is_front_fading &&
        room_app_is_front_due_off(instance, idle_ms)) {

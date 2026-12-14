@@ -1,0 +1,11 @@
+App(
+    appid="room",
+    name="Room",
+    # Listed under Settings > Debug Apps until it has a place on the switch
+    apptype=FlipperAppType.DEBUG,
+    order=10,
+    entry_point="room_app",
+    requires=["gui", "time"],
+    stack_size=6 * 1024,
+    targets=["f20", "f21", "f22"],
+)

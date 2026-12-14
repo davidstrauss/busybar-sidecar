@@ -2,9 +2,11 @@ FROM registry.fedoraproject.org/fedora:44
 
 # fbt downloads its own ARM GCC + Python toolchain into ./toolchain on first run;
 # the image only needs what bootstraps it, plus the frontend and docs tooling.
+# gcc is for host-side tools such as scripts/room_preview.
 RUN dnf install -y \
         git git-lfs curl wget tar gzip xz unzip which findutils procps-ng file \
         python3 python3-pip \
+        gcc \
         doxygen graphviz \
         nodejs npm \
         go-task \

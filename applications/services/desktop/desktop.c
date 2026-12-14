@@ -1,6 +1,7 @@
 #include "desktop_i.h"
 
 #include <busy/busy.h>
+#include <storage/storage.h>
 
 #define TAG "Desktop"
 
@@ -10,6 +11,15 @@ typedef struct {
 } DesktopDefaultApp;
 
 static const DesktopDefaultApp desktop_default_apps[];
+
+// The custom position shows the room controls once a Lutron processor or a Hue
+// bridge is paired (Settings > Smart home), and the Busy app's custom mode otherwise.
+static const char* const desktop_room_pairing_paths[] = {
+    EXT_PATH("apps_data/lutron/client.crt"),
+    EXT_PATH("apps_data/hue/bridge.json"),
+};
+
+static const DesktopDefaultApp desktop_room_app = {"room", NULL};
 
 // Called by the Input service thread when the user interacts with the rotary switch
 static void desktop_input_switch_state_callback(const void* message, void* context) {
@@ -133,7 +143,20 @@ static void desktop_handle_error(Desktop* instance) {
 
 // Get the default app according to the current switch position
 static const DesktopDefaultApp* desktop_get_current_default_app(const Desktop* instance) {
-    return &desktop_default_apps[instance->switch_pos];
+    const DesktopDefaultApp* app = &desktop_default_apps[instance->switch_pos];
+
+    if(instance->switch_pos == InputSwitchPositionStatus) {
+        Storage* storage = furi_record_open(RECORD_STORAGE);
+        for(size_t i = 0; i < COUNT_OF(desktop_room_pairing_paths); ++i) {
+            if(storage_file_exists(storage, desktop_room_pairing_paths[i])) {
+                app = &desktop_room_app;
+                break;
+            }
+        }
+        furi_record_close(RECORD_STORAGE);
+    }
+
+    return app;
 }
 
 /**

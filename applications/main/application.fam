@@ -9,6 +9,7 @@ App(
         "soft_off",
         "power_on",
         "settings_menu",
+        "room",
     ],
     targets=["f20", "f21", "f22"],
 )

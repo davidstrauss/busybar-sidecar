@@ -62,7 +62,9 @@ static void scene_room_groups_show(SmartHomeSettings* app, SmartHomeSceneRoomLis
            &scene->view,
            list,
            is_lutron ? "Reading the processor's areas" : "Reading the bridge's rooms",
-           is_lutron ? "No areas with zones" : "No rooms or zones")) {
+           !is_lutron                                 ? "No rooms or zones with lights" :
+           smart_home_room_is_shade_target(app->room) ? "No areas with shades" :
+                                                        "No areas with lights")) {
         return;
     }
 

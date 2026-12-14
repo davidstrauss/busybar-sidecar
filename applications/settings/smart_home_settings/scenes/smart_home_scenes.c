@@ -25,6 +25,7 @@ extern const Scene smart_home_scene_room_devices;
 extern const Scene smart_home_scene_room_groups;
 extern const Scene smart_home_scene_room_items;
 extern const Scene smart_home_scene_room_device;
+extern const Scene smart_home_scene_room_remove;
 
 const Scene* const smart_home_scenes[SceneIdsCount] = {
     [SceneIdMain] = &smart_home_scene_main,
@@ -52,4 +53,5 @@ const Scene* const smart_home_scenes[SceneIdsCount] = {
     [SceneIdRoomGroups] = &smart_home_scene_room_groups,
     [SceneIdRoomItems] = &smart_home_scene_room_items,
     [SceneIdRoomDevice] = &smart_home_scene_room_device,
+    [SceneIdRoomRemove] = &smart_home_scene_room_remove,
 };

@@ -11,12 +11,24 @@ typedef struct {
     Submenu* submenus[GuiDisplayIdMax];
 } SceneRoomView;
 
+/** Before a device that is in the symbol; the menu font has no check mark. */
+#define SCENE_ROOM_CHECK "√"
+/** Before a row that adds devices. */
+#define SCENE_ROOM_PLUS  "+"
+
+/** The icon of a status. */
+typedef enum {
+    SceneRoomStatusBusy, /**< A spinner. */
+    SceneRoomStatusError, /**< Something is wrong or missing. */
+    SceneRoomStatusDone, /**< A check mark: it worked. */
+} SceneRoomStatus;
+
 void scene_room_view_clear(SmartHomeSettings* app, SceneRoomView* view);
 
 void scene_room_view_show_status(
     SmartHomeSettings* app,
     SceneRoomView* view,
-    bool is_busy,
+    SceneRoomStatus kind,
     const char* front_text,
     const char* back_text,
     const char* auxiliary_text);

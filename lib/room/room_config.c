@@ -63,8 +63,8 @@ static const char* const room_config_front_off_names[RoomFrontOffCount] = {
 
 static const char* const room_config_front_off_labels[RoomFrontOffCount] = {
     [RoomFrontOffNever] = "Stays on",
-    [RoomFrontOffDark] = "Off in the dark after 10 s",
-    [RoomFrontOffAlways] = "Off after 1 min, 10 s in the dark",
+    [RoomFrontOffDark] = "Fades in the dark after 30 s",
+    [RoomFrontOffAlways] = "Fades after 5 min, 30 s in the dark",
 };
 
 static bool room_config_read(FuriString* out) {
@@ -156,8 +156,10 @@ static bool room_config_parse_target(const cJSON* item, RoomTarget* out, FuriStr
         }
     }
 
-    // Names are for the editor only; a missing or odd one is left empty.
+    // Names and places are for the editor only; a missing or odd one is left
+    // empty.
     const cJSON* names = cJSON_GetObjectItemCaseSensitive(item, "names");
+    const cJSON* places = cJSON_GetObjectItemCaseSensitive(item, "places");
     char key[ROOM_CONFIG_HUE_ID_SIZE];
     for(size_t i = 0; is_valid && (i < out->zone_count); ++i) {
         snprintf(key, sizeof(key), "%lu", out->zones[i]);
@@ -165,11 +167,19 @@ static bool room_config_parse_target(const cJSON* item, RoomTarget* out, FuriStr
         if(cJSON_IsString(name)) {
             strlcpy(out->zone_names[i], name->valuestring, ROOM_CONFIG_NAME_SIZE);
         }
+        const cJSON* place = cJSON_GetObjectItemCaseSensitive(places, key);
+        if(cJSON_IsString(place)) {
+            strlcpy(out->zone_places[i], place->valuestring, ROOM_CONFIG_PLACE_SIZE);
+        }
     }
     for(size_t i = 0; is_valid && (i < out->hue_count); ++i) {
         const cJSON* name = cJSON_GetObjectItemCaseSensitive(names, out->hue[i]);
         if(cJSON_IsString(name)) {
             strlcpy(out->hue_names[i], name->valuestring, ROOM_CONFIG_NAME_SIZE);
+        }
+        const cJSON* place = cJSON_GetObjectItemCaseSensitive(places, out->hue[i]);
+        if(cJSON_IsString(place)) {
+            strlcpy(out->hue_places[i], place->valuestring, ROOM_CONFIG_PLACE_SIZE);
         }
     }
 
@@ -267,19 +277,26 @@ static cJSON* room_config_target_to_json(const RoomTarget* target) {
     cJSON* zones = cJSON_AddArrayToObject(item, "lutron");
     cJSON* hue = cJSON_AddArrayToObject(item, "hue");
     cJSON* names = cJSON_AddObjectToObject(item, "names");
+    cJSON* places = cJSON_AddObjectToObject(item, "places");
     char key[ROOM_CONFIG_HUE_ID_SIZE];
 
     for(size_t i = 0; i < target->zone_count; ++i) {
         cJSON_AddItemToArray(zones, cJSON_CreateNumber(target->zones[i]));
+        snprintf(key, sizeof(key), "%lu", target->zones[i]);
         if(target->zone_names[i][0] != '\0') {
-            snprintf(key, sizeof(key), "%lu", target->zones[i]);
             cJSON_AddStringToObject(names, key, target->zone_names[i]);
+        }
+        if(target->zone_places[i][0] != '\0') {
+            cJSON_AddStringToObject(places, key, target->zone_places[i]);
         }
     }
     for(size_t i = 0; i < target->hue_count; ++i) {
         cJSON_AddItemToArray(hue, cJSON_CreateString(target->hue[i]));
         if(target->hue_names[i][0] != '\0') {
             cJSON_AddStringToObject(names, target->hue[i], target->hue_names[i]);
+        }
+        if(target->hue_places[i][0] != '\0') {
+            cJSON_AddStringToObject(places, target->hue[i], target->hue_places[i]);
         }
     }
 
@@ -338,8 +355,8 @@ const char* room_config_get_front_off_label(RoomFrontOff front_off) {
     return room_config_front_off_labels[front_off];
 }
 
-static void room_config_set_name(char* out, const char* name) {
-    strlcpy(out, (name != NULL) ? name : "", ROOM_CONFIG_NAME_SIZE);
+static void room_config_set_text(char* out, const char* text, size_t size) {
+    strlcpy(out, (text != NULL) ? text : "", size);
 }
 
 int room_config_find_zone(const RoomTarget* target, uint32_t zone) {
@@ -352,7 +369,7 @@ int room_config_find_zone(const RoomTarget* target, uint32_t zone) {
     return -1;
 }
 
-bool room_config_add_zone(RoomTarget* target, uint32_t zone, const char* name) {
+bool room_config_add_zone(RoomTarget* target, uint32_t zone, const char* name, const char* place) {
     furi_check(target);
     if(room_config_find_zone(target, zone) >= 0) {
         return true;
@@ -361,7 +378,8 @@ bool room_config_add_zone(RoomTarget* target, uint32_t zone, const char* name) {
         return false;
     }
     target->zones[target->zone_count] = zone;
-    room_config_set_name(target->zone_names[target->zone_count], name);
+    room_config_set_text(target->zone_names[target->zone_count], name, ROOM_CONFIG_NAME_SIZE);
+    room_config_set_text(target->zone_places[target->zone_count], place, ROOM_CONFIG_PLACE_SIZE);
     ++target->zone_count;
     return true;
 }
@@ -374,6 +392,7 @@ bool room_config_remove_zone(RoomTarget* target, uint32_t zone) {
     for(size_t i = (size_t)index; i + 1 < target->zone_count; ++i) {
         target->zones[i] = target->zones[i + 1];
         memcpy(target->zone_names[i], target->zone_names[i + 1], ROOM_CONFIG_NAME_SIZE);
+        memcpy(target->zone_places[i], target->zone_places[i + 1], ROOM_CONFIG_PLACE_SIZE);
     }
     --target->zone_count;
     return true;
@@ -390,7 +409,7 @@ int room_config_find_hue(const RoomTarget* target, const char* id) {
     return -1;
 }
 
-bool room_config_add_hue(RoomTarget* target, const char* id, const char* name) {
+bool room_config_add_hue(RoomTarget* target, const char* id, const char* name, const char* place) {
     if(room_config_find_hue(target, id) >= 0) {
         return true;
     }
@@ -398,7 +417,8 @@ bool room_config_add_hue(RoomTarget* target, const char* id, const char* name) {
         return false;
     }
     strlcpy(target->hue[target->hue_count], id, ROOM_CONFIG_HUE_ID_SIZE);
-    room_config_set_name(target->hue_names[target->hue_count], name);
+    room_config_set_text(target->hue_names[target->hue_count], name, ROOM_CONFIG_NAME_SIZE);
+    room_config_set_text(target->hue_places[target->hue_count], place, ROOM_CONFIG_PLACE_SIZE);
     ++target->hue_count;
     return true;
 }
@@ -411,6 +431,7 @@ bool room_config_remove_hue(RoomTarget* target, const char* id) {
     for(size_t i = (size_t)index; i + 1 < target->hue_count; ++i) {
         memcpy(target->hue[i], target->hue[i + 1], ROOM_CONFIG_HUE_ID_SIZE);
         memcpy(target->hue_names[i], target->hue_names[i + 1], ROOM_CONFIG_NAME_SIZE);
+        memcpy(target->hue_places[i], target->hue_places[i + 1], ROOM_CONFIG_PLACE_SIZE);
     }
     --target->hue_count;
     return true;
@@ -427,10 +448,10 @@ bool room_config_is_editable_icon(RoomIcon icon) {
 
 static void room_config_merge(RoomTarget* into, const RoomTarget* from) {
     for(size_t i = 0; i < from->zone_count; ++i) {
-        room_config_add_zone(into, from->zones[i], from->zone_names[i]);
+        room_config_add_zone(into, from->zones[i], from->zone_names[i], from->zone_places[i]);
     }
     for(size_t i = 0; i < from->hue_count; ++i) {
-        room_config_add_hue(into, from->hue[i], from->hue_names[i]);
+        room_config_add_hue(into, from->hue[i], from->hue_names[i], from->hue_places[i]);
     }
 }
 

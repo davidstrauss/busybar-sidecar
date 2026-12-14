@@ -37,11 +37,11 @@ static bool scene_room_lists_show_state(
     const char* loading_text,
     const char* empty_text) {
     if(list->is_loading) {
-        scene_room_view_show_status(app, view, true, "Loading", loading_text, NULL);
+        scene_room_view_show_status(app, view, SceneRoomStatusBusy, "Loading", loading_text, NULL);
     } else if(!list->is_ok) {
-        scene_room_view_show_status(app, view, false, "Failed", list->error, NULL);
+        scene_room_view_show_status(app, view, SceneRoomStatusError, "Failed", list->error, NULL);
     } else if(list->count == 0) {
-        scene_room_view_show_status(app, view, false, "Empty", empty_text, NULL);
+        scene_room_view_show_status(app, view, SceneRoomStatusError, "Empty", empty_text, NULL);
     } else {
         return true;
     }
@@ -172,13 +172,20 @@ static void scene_room_items_show(SmartHomeSettings* app, SmartHomeSceneRoomList
         selected = smart_home_room_get_selected_item(app->room);
         scene->is_restored = true;
     }
+    char name[SCENE_ROOM_LISTS_TEXT_SIZE];
     scene_room_view_begin_menu(app, &scene->view);
     for(size_t i = 0; i < list->count; ++i) {
         const bool is_added = smart_home_room_item_is_added(app->room, i);
+        snprintf(
+            name,
+            sizeof(name),
+            "%s%s",
+            is_added ? SCENE_ROOM_CHECK " " : "",
+            list->entries[i].name);
         scene_room_view_add(
             app,
             &scene->view,
-            list->entries[i].name,
+            name,
             is_added ? "Added" : list->entries[i].detail,
             i,
             scene_room_items_item_callback);
@@ -342,10 +349,15 @@ static void scene_room_device_confirm(SmartHomeSettings* app, SmartHomeSceneRoom
             was_added ? "Removed from" : "Added to",
             scene_room_device_symbol(app));
         scene_room_view_show_status(
-            app, &scene->view, false, was_added ? "Removed" : "Added", text, NULL);
+            app, &scene->view, SceneRoomStatusDone, was_added ? "Removed" : "Added", text, NULL);
     } else {
         scene_room_view_show_status(
-            app, &scene->view, false, "Not saved", "The symbol is full, or saving failed", NULL);
+            app,
+            &scene->view,
+            SceneRoomStatusError,
+            "Not saved",
+            "The symbol is full, or saving failed",
+            NULL);
     }
     scene->is_confirming = true;
     furi_timer_start(scene->timer, furi_ms_to_ticks(SCENE_ROOM_LISTS_CONFIRM_MS));

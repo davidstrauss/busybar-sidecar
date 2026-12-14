@@ -5,8 +5,9 @@
  * The file lists the symbols that are set; each is an icon and the devices it
  * drives together: Lutron zone numbers, Hue resource ids, or both. A Hue id
  * may be a light or a grouped light (a Hue room or zone); `hue lights` lists
- * the light ids. Each target may also name its devices, for the editor in
- * Settings > Smart home > Room devices, which writes this file. The screen
+ * the light ids. Each target may also name its devices and say where they are
+ * ("names", "places"), for the editor in Settings > Smart home > Room
+ * devices, which writes this file. The screen
  * shows the symbols in a fixed order and adds "Both shades" itself (see
  * room_config_arrange()). A default for the main suite is written on first
  * use.
@@ -39,6 +40,7 @@ extern "C" {
 #define ROOM_CONFIG_HUE_MAX     (8U) /**< Hue lights or groups in one target. */
 #define ROOM_CONFIG_HUE_ID_SIZE (37U) /**< UUID plus terminator. */
 #define ROOM_CONFIG_NAME_SIZE   (24U) /**< Device name kept for the editor. */
+#define ROOM_CONFIG_PLACE_SIZE  (40U) /**< Where a device is, kept for the editor. */
 
 /** Symbol of a target. */
 typedef enum {
@@ -58,9 +60,11 @@ typedef struct {
     RoomIcon icon;
     uint32_t zones[ROOM_CONFIG_ZONES_MAX]; /**< Lutron zone numbers. */
     char zone_names[ROOM_CONFIG_ZONES_MAX][ROOM_CONFIG_NAME_SIZE]; /**< Empty if unknown. */
+    char zone_places[ROOM_CONFIG_ZONES_MAX][ROOM_CONFIG_PLACE_SIZE]; /**< Empty if unknown. */
     size_t zone_count;
     char hue[ROOM_CONFIG_HUE_MAX][ROOM_CONFIG_HUE_ID_SIZE]; /**< Hue resource ids. */
     char hue_names[ROOM_CONFIG_HUE_MAX][ROOM_CONFIG_NAME_SIZE]; /**< Empty if unknown. */
+    char hue_places[ROOM_CONFIG_HUE_MAX][ROOM_CONFIG_PLACE_SIZE]; /**< Empty if unknown. */
     size_t hue_count;
 } RoomTarget;
 
@@ -72,8 +76,8 @@ typedef enum {
     RoomFrontOffCount,
 } RoomFrontOff;
 
-#define ROOM_CONFIG_FRONT_OFF_DARK_SECONDS (10U)
-#define ROOM_CONFIG_FRONT_OFF_SECONDS      (60U)
+#define ROOM_CONFIG_FRONT_OFF_DARK_SECONDS (30U)
+#define ROOM_CONFIG_FRONT_OFF_SECONDS      (300U)
 
 /** A room screen. */
 typedef struct {
@@ -113,7 +117,7 @@ const char* room_config_get_front_off_label(RoomFrontOff front_off);
  *
  * @return false if the target is full
  */
-bool room_config_add_zone(RoomTarget* target, uint32_t zone, const char* name);
+bool room_config_add_zone(RoomTarget* target, uint32_t zone, const char* name, const char* place);
 
 /** Remove a Lutron zone from a target; returns false if it was not there. */
 bool room_config_remove_zone(RoomTarget* target, uint32_t zone);
@@ -126,7 +130,7 @@ int room_config_find_zone(const RoomTarget* target, uint32_t zone);
  *
  * @return false if the target is full
  */
-bool room_config_add_hue(RoomTarget* target, const char* id, const char* name);
+bool room_config_add_hue(RoomTarget* target, const char* id, const char* name, const char* place);
 
 /** Remove a Hue id from a target; returns false if it was not there. */
 bool room_config_remove_hue(RoomTarget* target, const char* id);

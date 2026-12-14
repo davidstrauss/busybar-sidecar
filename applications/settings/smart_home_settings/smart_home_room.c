@@ -932,12 +932,23 @@ bool smart_home_room_toggle_item(SmartHomeRoom* instance, size_t item) {
     RoomTarget* target = &instance->config.targets[instance->target];
     bool is_done = false;
 
+    // Where it is, for the editor: "Main Suite › Bedroom", or the Hue room.
+    char place[ROOM_CONFIG_PLACE_SIZE] = "";
+    if(instance->group < instance->groups.count) {
+        const SmartHomeRoomEntry* group = &instance->groups.entries[instance->group];
+        if(smart_home_room_is_lutron(instance) && (group->detail[0] != '\0')) {
+            strlcpy(place, group->detail, sizeof(place));
+            strlcat(place, " › ", sizeof(place));
+        }
+        strlcat(place, group->name, sizeof(place));
+    }
+
     if(smart_home_room_is_lutron(instance)) {
         is_done = room_config_remove_zone(target, entry->number) ||
-                  room_config_add_zone(target, entry->number, entry->name);
+                  room_config_add_zone(target, entry->number, entry->name, place);
     } else {
         is_done = room_config_remove_hue(target, entry->id) ||
-                  room_config_add_hue(target, entry->id, entry->name);
+                  room_config_add_hue(target, entry->id, entry->name, place);
     }
 
     return is_done && room_config_save(&instance->config);

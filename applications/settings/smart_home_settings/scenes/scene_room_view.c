@@ -22,26 +22,36 @@ void scene_room_view_clear(SmartHomeSettings* app, SceneRoomView* view) {
 void scene_room_view_show_status(
     SmartHomeSettings* app,
     SceneRoomView* view,
-    bool is_busy,
+    SceneRoomStatus kind,
     const char* front_text,
     const char* back_text,
     const char* auxiliary_text) {
-    static const char* const busy_icons[GuiDisplayIdMax] = {
-        [GuiDisplayIdFront] = SHARED_ANIM_PATH("spinner_front_8x8.anim"),
-        [GuiDisplayIdBack] = SHARED_ANIM_PATH("spinner_back_16x16.anim"),
+    static const char* const icons[][GuiDisplayIdMax] = {
+        [SceneRoomStatusBusy] =
+            {
+                [GuiDisplayIdFront] = SHARED_ANIM_PATH("spinner_front_8x8.anim"),
+                [GuiDisplayIdBack] = SHARED_ANIM_PATH("spinner_back_16x16.anim"),
+            },
+        [SceneRoomStatusError] =
+            {
+                [GuiDisplayIdFront] = SHARED_IMG_PATH("error_front_8x8.image"),
+                [GuiDisplayIdBack] = SHARED_IMG_PATH("error_back_11x11.image"),
+            },
+        [SceneRoomStatusDone] =
+            {
+                [GuiDisplayIdFront] = SHARED_IMG_PATH("checkmark_front_8x8.image"),
+                [GuiDisplayIdBack] = SHARED_IMG_PATH("checkmark_back_11x11.image"),
+            },
     };
-    static const char* const error_icons[GuiDisplayIdMax] = {
-        [GuiDisplayIdFront] = SHARED_IMG_PATH("error_front_8x8.image"),
-        [GuiDisplayIdBack] = SHARED_IMG_PATH("error_back_11x11.image"),
-    };
+    furi_check(kind < COUNT_OF(icons));
+    const bool is_busy = (kind == SceneRoomStatusBusy);
 
     scene_room_view_clear(app, view);
 
     with_gui(app->gui, {
         for(GuiDisplayId display = 0; display < GuiDisplayIdMax; display++) {
             StatusView* status = status_view_alloc(scene_room_view_window(app, display));
-            status_view_set_icon(
-                status, is_busy ? busy_icons[display] : error_icons[display], is_busy);
+            status_view_set_icon(status, icons[kind][display], is_busy);
             status_view_set_primary_text(
                 status, (display == GuiDisplayIdFront) ? front_text : back_text);
             view->statuses[display] = status;

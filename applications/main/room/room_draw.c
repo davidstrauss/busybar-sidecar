@@ -8,9 +8,8 @@
 #define ROOM_DRAW_LEVEL_MAX (100U)
 
 // Front layout: the shades as full-height windows on the left; the lights as
-// 9x7 symbols in 10-pixel slots to their right, a 2-pixel mark under the
-// selected one, and a 4-pixel bar under them.
-#define FRONT_SLOT       (10)
+// 9x7 symbols spread out to their right, a 2-pixel mark under the selected
+// one, and a 4-pixel bar under them, as wide as the symbols reach.
 #define FRONT_ICON_Y     (1)
 #define FRONT_MARK_Y     (9)
 #define FRONT_MARK_H     (2)
@@ -517,6 +516,25 @@ static bool front_is_shade(const RoomConfig* config, size_t index) {
     return room_draw_icon_is_shade(config->targets[index].icon);
 }
 
+// The leftmost and rightmost columns a light's symbol draws in.
+static void room_draw_icon_ink(RoomIcon icon, int* left, int* right) {
+    *left = ROOM_DRAW_ICON_W - 1;
+    *right = 0;
+    const char* const* art = room_draw_icon_art[icon];
+    for(int y = 0; (art[0] != NULL) && (y < ROOM_DRAW_ICON_H); ++y) {
+        for(int x = 0; x < ROOM_DRAW_ICON_W; ++x) {
+            if(art[y][x] == '#') {
+                *left = MIN(*left, x);
+                *right = MAX(*right, x);
+            }
+        }
+    }
+    if(*left > *right) {
+        *left = 0;
+        *right = ROOM_DRAW_ICON_W - 1;
+    }
+}
+
 static void front_layout(const RoomConfig* config, FrontLayout* out) {
     int x = 0;
     int light_count = 0;
@@ -535,18 +553,47 @@ static void front_layout(const RoomConfig* config, FrontLayout* out) {
     }
 
     const int lights_x = (x > 0) ? (x - FRONT_SHADE_GAP + FRONT_LIGHTS_GAP) : 0;
-    const int lights_w = (int)ROOM_DRAW_FRONT_W - lights_x;
-    const int slot = (light_count > 0) ? MIN(FRONT_SLOT, lights_w / light_count) : FRONT_SLOT;
-    int left = lights_x + (lights_w - slot * light_count) / 2;
+    out->bar_x = MAX(lights_x, FRONT_BAR_MARGIN);
+    // Flush right, as the shades are flush left.
+    out->bar_w = (int)ROOM_DRAW_FRONT_W - out->bar_x;
+
+    // The lights' symbols are spread across the bar: the first one's drawing
+    // starts where the bar starts, the last one's ends where it ends, and the
+    // rest are evenly between. One alone sits in the middle.
+    int first_x = -1;
+    int last_x = -1;
+    int index = 0;
     for(size_t i = 0; i < config->target_count; ++i) {
-        if(!out->is_shade[i] && !room_draw_is_merged(config, i)) {
-            out->x[i] = left + (slot - ROOM_DRAW_ICON_W + 1) / 2;
-            left += slot;
+        if(out->is_shade[i] || room_draw_is_merged(config, i)) {
+            continue;
         }
+        int ink_left = 0;
+        int ink_right = 0;
+        room_draw_icon_ink(config->targets[i].icon, &ink_left, &ink_right);
+        if(index == 0) {
+            first_x = out->bar_x - ink_left;
+        }
+        if(index == light_count - 1) {
+            last_x = out->bar_x + out->bar_w - 1 - ink_right;
+        }
+        ++index;
+    }
+    if(light_count == 1) {
+        first_x = (first_x + last_x) / 2;
+        last_x = first_x;
     }
 
-    out->bar_x = MAX(lights_x, FRONT_BAR_MARGIN);
-    out->bar_w = (int)ROOM_DRAW_FRONT_W - FRONT_BAR_MARGIN - out->bar_x;
+    index = 0;
+    for(size_t i = 0; i < config->target_count; ++i) {
+        if(!out->is_shade[i] && !room_draw_is_merged(config, i)) {
+            const int span = last_x - first_x;
+            out->x[i] =
+                first_x + ((light_count > 1) ?
+                               ((index * span + (light_count - 1) / 2) / (light_count - 1)) :
+                               0);
+            ++index;
+        }
+    }
 }
 
 // A shade, full height: a window with its blind down to the shade's level and

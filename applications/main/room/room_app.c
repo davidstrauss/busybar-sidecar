@@ -6,6 +6,8 @@
 #include <gui/modules/label.h>
 #include <font_registry/fonts.h>
 #include <time/time.h>
+#include <light_sensor/light_sensor.h>
+#include <light_sensor/light_sensor_common.h>
 
 #include <lvgl.h>
 
@@ -27,6 +29,8 @@
 #define ROOM_APP_KELVIN_DEFAULT   (2700U)
 #define ROOM_APP_HUE_STEP         (10)
 #define ROOM_APP_HUE_STEP_FAST    (30)
+#define ROOM_APP_DARK_LUX         (3.0f) // a very dim room: the front display goes off soon
+#define ROOM_APP_LIGHT_LUX        (6.0f) // and comes back on in this much light
 
 #define ROOM_APP_FRONT_PIXELS (ROOM_DRAW_FRONT_W * ROOM_DRAW_FRONT_H * ROOM_DRAW_FRONT_BPP)
 #define ROOM_APP_BACK_PIXELS  (ROOM_DRAW_BACK_W * ROOM_DRAW_BACK_H * ROOM_DRAW_BACK_BPP)
@@ -45,6 +49,7 @@ typedef struct {
     FuriEventLoopTimer* tick_timer;
     Gui* gui;
     Time* time;
+    LightSensor* light_sensor;
 
     RoomConfig config;
     RoomWorker* worker;
@@ -59,6 +64,8 @@ typedef struct {
     uint32_t frame;
     uint32_t last_input_tick;
     uint32_t last_knob_tick;
+    bool is_dark; // the room is very dim
+    bool is_front_off; // until the next input
 
     RoomAppScreen front;
     RoomAppScreen back;
@@ -238,7 +245,7 @@ static void room_app_layout_labels(RoomApp* instance) {
     const bool has_level = !is_idle && target->is_known &&
                            (instance->state.link == RoomLinkOnline);
 
-    widget_set_visible(label_get_base(instance->front_clock), is_idle);
+    widget_set_visible(label_get_base(instance->front_clock), is_idle && !instance->is_front_off);
     widget_set_visible(label_get_base(instance->back_level), has_level);
     widget_set_visible(
         label_get_base(instance->back_color),
@@ -265,6 +272,9 @@ static void room_app_redraw(RoomApp* instance) {
     };
 
     room_draw_front(&scene, instance->front.scratch);
+    if(instance->is_front_off) {
+        memset(instance->front.scratch, 0, instance->front.size);
+    }
     room_draw_back(&scene, instance->back.scratch);
 
     char clock_text[ROOM_APP_TEXT_SIZE];
@@ -349,9 +359,32 @@ static void room_app_turn(RoomApp* instance, int direction) {
     }
 }
 
+// Whether the front display should go off: soon in a very dim room, or after a
+// while in any light, as set in Settings > Smart home > Room devices.
+static bool room_app_is_front_due_off(RoomApp* instance, uint32_t idle_ms) {
+    if(instance->config.front_off == RoomFrontOffNever) {
+        return false;
+    }
+
+    LightSensorState light;
+    furi_state_get(light_sensor_get_state(instance->light_sensor), &light);
+    if(light.lux.mean < ROOM_APP_DARK_LUX) {
+        instance->is_dark = true;
+    } else if(light.lux.mean > ROOM_APP_LIGHT_LUX) {
+        instance->is_dark = false;
+    }
+
+    if(instance->is_dark && (idle_ms > ROOM_CONFIG_FRONT_OFF_DARK_SECONDS * 1000U)) {
+        return true;
+    }
+    return (instance->config.front_off == RoomFrontOffAlways) &&
+           (idle_ms > ROOM_CONFIG_FRONT_OFF_SECONDS * 1000U);
+}
+
 static void room_app_handle_input(RoomApp* instance, const InputEvent* event) {
     const bool was_idle = (instance->mode == RoomDrawModeIdle);
     instance->last_input_tick = furi_get_tick();
+    instance->is_front_off = false;
 
     if((event->type == InputTypeLong) && (event->key == InputKeyBack)) {
         furi_event_loop_stop(instance->event_loop);
@@ -401,6 +434,11 @@ static void room_app_tick_callback(void* context) {
         instance->mode = RoomDrawModeSelect;
     }
     if((instance->mode != RoomDrawModeIdle) && (idle_ms > instance->config.idle_seconds * 1000U)) {
+        instance->mode = RoomDrawModeIdle;
+    }
+    if(!instance->is_front_off && room_app_is_front_due_off(instance, idle_ms)) {
+        // Off until the next input, which only wakes the screen.
+        instance->is_front_off = true;
         instance->mode = RoomDrawModeIdle;
     }
 
@@ -532,6 +570,7 @@ static RoomApp* room_app_alloc(void) {
     if(instance != NULL) {
         instance->gui = furi_record_open(RECORD_GUI);
         instance->time = furi_record_open(RECORD_TIME);
+        instance->light_sensor = furi_record_open(RECORD_LIGHT_SENSOR);
         instance->event_loop = furi_event_loop_alloc();
         instance->input_queue =
             furi_message_queue_alloc(ROOM_APP_INPUT_QUEUE_SIZE, sizeof(InputEvent));
@@ -567,6 +606,7 @@ static void room_app_free(RoomApp* instance) {
     furi_message_queue_free(instance->input_queue);
     furi_event_loop_free(instance->event_loop);
 
+    furi_record_close(RECORD_LIGHT_SENSOR);
     furi_record_close(RECORD_TIME);
     furi_record_close(RECORD_GUI);
     free(instance);

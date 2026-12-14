@@ -20,7 +20,8 @@
  *      "names": {"0b8d2a8e-6e4c-4c5e-9a39-3f3f1d2c4b5a": "Reading lamp"}}
  *   ],
  *   "kelvins": [2200, 2700, 3000, 3500, 4000, 5000, 6500],
- *   "idle_seconds": 30
+ *   "idle_seconds": 30,
+ *   "front_off": "dark"
  * }
  * @endcode
  */
@@ -63,6 +64,17 @@ typedef struct {
     size_t hue_count;
 } RoomTarget;
 
+/** When the room screen turns the front display off, until the next input. */
+typedef enum {
+    RoomFrontOffNever, /**< It stays on. */
+    RoomFrontOffDark, /**< Soon after the last input, when the room is very dim. */
+    RoomFrontOffAlways, /**< As in the dark, and a while after the last input in any light. */
+    RoomFrontOffCount,
+} RoomFrontOff;
+
+#define ROOM_CONFIG_FRONT_OFF_DARK_SECONDS (10U)
+#define ROOM_CONFIG_FRONT_OFF_SECONDS      (60U)
+
 /** A room screen. */
 typedef struct {
     RoomTarget targets[ROOM_CONFIG_TARGETS_MAX];
@@ -70,6 +82,7 @@ typedef struct {
     uint32_t kelvins[ROOM_CONFIG_KELVINS_MAX]; /**< Ascending, warmest first. */
     size_t kelvin_count;
     uint32_t idle_seconds; /**< Leave the screen after this long without input. */
+    RoomFrontOff front_off;
 } RoomConfig;
 
 /**
@@ -91,6 +104,9 @@ bool room_config_save(const RoomConfig* config);
 
 /** Words for a symbol, for menus: "Left shade", "Bed", ... */
 const char* room_config_get_icon_label(RoomIcon icon);
+
+/** Words for when the front display turns off, for menus. */
+const char* room_config_get_front_off_label(RoomFrontOff front_off);
 
 /**
  * @brief Add a Lutron zone to a target unless it is there.

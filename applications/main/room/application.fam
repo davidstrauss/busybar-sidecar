@@ -5,7 +5,7 @@ App(
     apptype=FlipperAppType.DEBUG,
     order=10,
     entry_point="room_app",
-    requires=["gui", "time"],
+    requires=["gui", "time", "light_sensor"],
     stack_size=6 * 1024,
     targets=["f20", "f21", "f22"],
 )

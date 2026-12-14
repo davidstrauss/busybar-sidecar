@@ -55,6 +55,18 @@ static const char* const room_config_icon_labels[RoomIconCount] = {
     [RoomIconLamp] = "Lamp",
 };
 
+static const char* const room_config_front_off_names[RoomFrontOffCount] = {
+    [RoomFrontOffNever] = "never",
+    [RoomFrontOffDark] = "dark",
+    [RoomFrontOffAlways] = "always",
+};
+
+static const char* const room_config_front_off_labels[RoomFrontOffCount] = {
+    [RoomFrontOffNever] = "Stays on",
+    [RoomFrontOffDark] = "Off in the dark after 10 s",
+    [RoomFrontOffAlways] = "Off after 1 min, 10 s in the dark",
+};
+
 static bool room_config_read(FuriString* out) {
     Storage* storage = furi_record_open(RECORD_STORAGE);
     File* file = storage_file_alloc(storage);
@@ -212,6 +224,15 @@ static bool room_config_parse(const cJSON* json, RoomConfig* out, FuriString* er
         out->idle_seconds = (uint32_t)idle->valuedouble;
     }
 
+    // An unknown value turns it off in the dark, the default.
+    const cJSON* front_off = cJSON_GetObjectItemCaseSensitive(json, "front_off");
+    out->front_off = RoomFrontOffDark;
+    for(size_t i = 0; cJSON_IsString(front_off) && (i < RoomFrontOffCount); ++i) {
+        if(strcmp(front_off->valuestring, room_config_front_off_names[i]) == 0) {
+            out->front_off = (RoomFrontOff)i;
+        }
+    }
+
     return is_valid;
 }
 
@@ -280,6 +301,8 @@ bool room_config_save(const RoomConfig* config) {
         cJSON_AddItemToArray(kelvins, cJSON_CreateNumber(config->kelvins[i]));
     }
     cJSON_AddNumberToObject(json, "idle_seconds", config->idle_seconds);
+    furi_check(config->front_off < RoomFrontOffCount);
+    cJSON_AddStringToObject(json, "front_off", room_config_front_off_names[config->front_off]);
 
     char* text = cJSON_Print(json);
     cJSON_Delete(json);
@@ -308,6 +331,11 @@ bool room_config_save(const RoomConfig* config) {
 const char* room_config_get_icon_label(RoomIcon icon) {
     furi_check(icon < RoomIconCount);
     return room_config_icon_labels[icon];
+}
+
+const char* room_config_get_front_off_label(RoomFrontOff front_off) {
+    furi_check(front_off < RoomFrontOffCount);
+    return room_config_front_off_labels[front_off];
 }
 
 static void room_config_set_name(char* out, const char* name) {

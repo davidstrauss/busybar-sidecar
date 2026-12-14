@@ -5,6 +5,7 @@
 // is saved at once; the room screen reads the file when it starts.
 
 #define SCENE_ROOM_INDEX_START_OVER (1000U)
+#define SCENE_ROOM_INDEX_FRONT_OFF  (1001U)
 #define SCENE_ROOM_TEXT_SIZE        (48)
 
 typedef enum {
@@ -91,6 +92,13 @@ static void scene_room_list_fill(SmartHomeSettings* app, SmartHomeSceneRoom* sce
                 i,
                 scene_room_list_item_callback);
         }
+        scene_room_view_add(
+            app,
+            &scene->view,
+            "Front display",
+            room_config_get_front_off_label(config->front_off),
+            SCENE_ROOM_INDEX_FRONT_OFF,
+            scene_room_list_item_callback);
     }
     scene_room_view_end_menu(app, &scene->view, selected);
 }
@@ -129,9 +137,14 @@ static bool scene_room_list_on_event(const SceneManagerEvent* event, void* conte
             memcpy(config->kelvins, kelvins, sizeof(kelvins));
             config->kelvin_count = COUNT_OF(kelvins);
             config->idle_seconds = 30;
+            config->front_off = RoomFrontOffDark;
             room_config_spread(config);
             scene_room_save(app);
             scene->is_broken = false;
+            scene_room_list_fill(app, scene);
+        } else if(clicked == SCENE_ROOM_INDEX_FRONT_OFF) {
+            config->front_off = (RoomFrontOff)((config->front_off + 1) % RoomFrontOffCount);
+            scene_room_save(app);
             scene_room_list_fill(app, scene);
         } else if(clicked < config->target_count) {
             smart_home_room_set_target(app->room, clicked);

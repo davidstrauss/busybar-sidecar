@@ -267,6 +267,184 @@ static void lutron_cli_command_get(LutronCli* instance, FuriString* args) {
     }
 }
 
+// read: any resource, as JSON. Only ever a ReadRequest, so nothing changes.
+
+static void lutron_cli_print_json(const cJSON* item) {
+    char* text = cJSON_Print(item);
+    if(text == NULL) {
+        printf("(out of memory)\r\n");
+        return;
+    }
+    for(const char* c = text; *c != '\0'; ++c) {
+        if(*c == '\n') {
+            putchar('\r');
+        }
+        putchar(*c);
+    }
+    printf("\r\n");
+    cJSON_free(text);
+}
+
+static void lutron_cli_command_read(LutronCli* instance, FuriString* args) {
+    FuriString* url = furi_string_alloc();
+
+    if(!args_read_string_and_trim(args, url) || (furi_string_get_char(url, 0) != '/')) {
+        printf("Usage: lutron read <url>, e.g. lutron read /area/537/associatedareascene\r\n");
+    } else if(lutron_cli_connect(instance)) {
+        cJSON* response = lutron_leap_request(
+            instance->leap,
+            "ReadRequest",
+            furi_string_get_cstr(url),
+            NULL,
+            LUTRON_CLI_READ_TIMEOUT_MS);
+        if(response == NULL) {
+            printf("Reading failed: %s\r\n", lutron_leap_get_error(instance->leap));
+        } else {
+            printf("Status %d\r\n", lutron_leap_get_status(response));
+            const cJSON* body = cJSON_GetObjectItemCaseSensitive(response, "Body");
+            if(body != NULL) {
+                lutron_cli_print_json(body);
+            }
+        }
+        cJSON_Delete(response);
+    }
+
+    furi_string_free(url);
+}
+
+// scenes: what can change several zones at once. Not every processor offers
+// every list, so a missing one is reported, not an error.
+
+// A ReadRequest whose refusal is expected; returns NULL quietly unless 200.
+static cJSON* lutron_cli_try_read(LutronCli* instance, const char* url) {
+    cJSON* response =
+        lutron_leap_request(instance->leap, "ReadRequest", url, NULL, LUTRON_CLI_READ_TIMEOUT_MS);
+    if(lutron_leap_get_status(response) != LUTRON_LEAP_STATUS_OK) {
+        if(response == NULL) {
+            printf("    %s: %s\r\n", url, lutron_leap_get_error(instance->leap));
+        }
+        cJSON_Delete(response);
+        response = NULL;
+    }
+    return response;
+}
+
+// The first array in a response body, whatever it is called.
+static const cJSON* lutron_cli_get_body_array(const cJSON* response) {
+    const cJSON* item = NULL;
+    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(response, "Body")) {
+        if(cJSON_IsArray(item)) {
+            return item;
+        }
+    }
+    return NULL;
+}
+
+static const char* lutron_cli_get_label(const cJSON* object) {
+    const char* name = lutron_cli_get_string(object, "Name");
+    if(strcmp(name, "?") == 0) {
+        name =
+            lutron_cli_get_string(cJSON_GetObjectItemCaseSensitive(object, "Engraving"), "Text");
+    }
+    return name;
+}
+
+static void lutron_cli_print_device_buttons(LutronCli* instance, uint32_t device_id) {
+    char url[LUTRON_CLI_URL_SIZE];
+    snprintf(url, sizeof(url), "/device/%lu/buttongroup/expanded", device_id);
+
+    cJSON* response = lutron_cli_try_read(instance, url);
+    const cJSON* group = NULL;
+    cJSON_ArrayForEach(group, lutron_cli_get_body_array(response)) {
+        const cJSON* button = NULL;
+        cJSON_ArrayForEach(button, cJSON_GetObjectItemCaseSensitive(group, "Buttons")) {
+            printf(
+                "      button %6lu  %s\r\n",
+                lutron_leap_get_href_id(button),
+                lutron_cli_get_label(button));
+        }
+    }
+    cJSON_Delete(response);
+}
+
+static void lutron_cli_print_area_scenes(LutronCli* instance, uint32_t area_id) {
+    char url[LUTRON_CLI_URL_SIZE];
+
+    snprintf(url, sizeof(url), "/area/%lu/associatedareascene", area_id);
+    cJSON* scenes = lutron_cli_try_read(instance, url);
+    const cJSON* scene = NULL;
+    cJSON_ArrayForEach(scene, lutron_cli_get_body_array(scenes)) {
+        printf(
+            "    scene %6lu  %s\r\n", lutron_leap_get_href_id(scene), lutron_cli_get_label(scene));
+    }
+    cJSON_Delete(scenes);
+
+    snprintf(url, sizeof(url), "/area/%lu/associatedcontrolstation", area_id);
+    cJSON* stations = lutron_cli_try_read(instance, url);
+    const cJSON* station = NULL;
+    cJSON_ArrayForEach(station, lutron_cli_get_body_array(stations)) {
+        printf("    keypad %s\r\n", lutron_cli_get_label(station));
+        const cJSON* ganged = NULL;
+        cJSON_ArrayForEach(
+            ganged, cJSON_GetObjectItemCaseSensitive(station, "AssociatedGangedDevices")) {
+            lutron_cli_print_device_buttons(
+                instance,
+                lutron_leap_get_href_id(cJSON_GetObjectItemCaseSensitive(ganged, "Device")));
+        }
+    }
+    cJSON_Delete(stations);
+}
+
+static void lutron_cli_command_scenes(LutronCli* instance, FuriString* args) {
+    uint32_t area_id = 0;
+    const bool has_area = !furi_string_empty(args);
+
+    if(has_area && !lutron_cli_read_zone_id(args, &area_id)) {
+        printf("Usage: lutron scenes [area]\r\n");
+        return;
+    }
+    if(!lutron_cli_connect(instance)) {
+        return;
+    }
+
+    if(has_area) {
+        lutron_cli_print_area_scenes(instance, area_id);
+    } else {
+        cJSON* areas = lutron_cli_read(instance, "/area");
+        const cJSON* area = NULL;
+        cJSON_ArrayForEach(area, lutron_leap_get_body_item(areas, "Areas")) {
+            if(cli_is_pipe_broken_or_is_etx_next_char(instance->pipe)) {
+                break;
+            }
+            if(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(area, "IsLeaf"))) {
+                printf(
+                    "%s (area %lu):\r\n",
+                    lutron_cli_get_string(area, "Name"),
+                    lutron_leap_get_href_id(area));
+                lutron_cli_print_area_scenes(instance, lutron_leap_get_href_id(area));
+            }
+        }
+        cJSON_Delete(areas);
+    }
+
+    // Whole-home scenes: buttons with no keypad.
+    cJSON* virtuals = lutron_cli_try_read(instance, "/virtualbutton");
+    if(virtuals != NULL) {
+        printf("Virtual buttons:\r\n");
+    }
+    const cJSON* button = NULL;
+    cJSON_ArrayForEach(button, lutron_cli_get_body_array(virtuals)) {
+        const cJSON* is_programmed = cJSON_GetObjectItemCaseSensitive(button, "IsProgrammed");
+        if(!cJSON_IsFalse(is_programmed)) {
+            printf(
+                "    button %6lu  %s\r\n",
+                lutron_leap_get_href_id(button),
+                lutron_cli_get_label(button));
+        }
+    }
+    cJSON_Delete(virtuals);
+}
+
 // Commands
 
 static void lutron_cli_set_level(LutronCli* instance, uint32_t zone_id, uint32_t level) {
@@ -391,6 +569,12 @@ static const LutronCliCommand lutron_cli_commands[] = {
      "zones [area]           list the zones, of one area or of all",
      lutron_cli_command_zones},
     {"get", "get <zone>             show a zone's state", lutron_cli_command_get},
+    {"scenes",
+     "scenes [area]          list scenes and keypad buttons, of one area or of all",
+     lutron_cli_command_scenes},
+    {"read",
+     "read <url>             show any resource as JSON (reads only)",
+     lutron_cli_command_read},
     {"set",
      "set <zone> <0..100>    dim a light or move a shade (100 is open)",
      lutron_cli_command_set},

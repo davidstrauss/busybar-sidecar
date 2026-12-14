@@ -3,8 +3,9 @@
 
 Uses the client certificate from a previous pairing (for example
 `lap-pair <host>` from pylutron-caseta) and only sends ReadRequests: the
-server, the area tree, each area's zones, and each zone's definition and
-status. Nothing is changed on the processor.
+server, the area tree, each area's zones, each zone's definition and status,
+each area's scenes and keypad buttons, and the virtual buttons. Nothing is
+changed on the processor.
 
 Usage:
     leap_dump.py <host> <cert_dir> <output.json>
@@ -81,7 +82,14 @@ def main():
     host, cert_dir, output = sys.argv[1:]
     leap = Leap(host, *find_cert_files(cert_dir))
 
-    dump = {"server": leap.read("/server"), "areas": leap.read("/area"), "zones": {}}
+    dump = {
+        "server": leap.read("/server"),
+        "areas": leap.read("/area"),
+        "zones": {},
+        "scenes": {},
+        "keypads": {},
+        "virtualbuttons": leap.read("/virtualbutton"),
+    }
 
     areas = dump["areas"].get("Body", {}).get("Areas", [])
     for area in areas:
@@ -92,6 +100,17 @@ def main():
             zone_id = href_id(zone["href"])
             zone["_definition"] = leap.read(f"/zone/{zone_id}")
             zone["_status"] = leap.read(f"/zone/{zone_id}/status")
+
+        # What changes several zones at once: area scenes, and keypad buttons.
+        # A processor without one of these answers with an error status.
+        dump["scenes"][area_id] = leap.read(f"/area/{area_id}/associatedareascene")
+        stations = leap.read(f"/area/{area_id}/associatedcontrolstation")
+        dump["keypads"][area_id] = stations
+        for station in (stations.get("Body") or {}).get("ControlStations", []):
+            for ganged in station.get("AssociatedGangedDevices") or []:
+                device = (ganged.get("Device") or {}).get("href")
+                if device:
+                    ganged["_buttons"] = leap.read(f"{device}/buttongroup/expanded")
 
     Path(output).write_text(json.dumps(dump, indent=2) + "\n", encoding="utf-8")
 

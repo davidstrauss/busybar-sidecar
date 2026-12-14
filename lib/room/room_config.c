@@ -17,15 +17,13 @@
 #define ROOM_CONFIG_IDLE_MIN     (5)
 #define ROOM_CONFIG_IDLE_MAX     (3600)
 
-// The main suite: the two blackout shades, each and together, then the
-// bedroom's tunable lights, the closet, the vestibule and the bath (without
-// its exhaust fan).
+// The main suite: the two blackout shades, then the bedroom's tunable lights,
+// the closet, the vestibule and the bath (without its exhaust fan).
 static const char room_config_default[] =
     "{\n"
     "  \"targets\": [\n"
     "    {\"icon\": \"shade_left\", \"lutron\": [2572]},\n"
     "    {\"icon\": \"shade_right\", \"lutron\": [4136]},\n"
-    "    {\"icon\": \"shades\", \"lutron\": [2572, 4136]},\n"
     "    {\"icon\": \"bed\", \"lutron\": [3948, 3965, 3977, 3989, 4000, 4012, 4024, 5197, 4036, 4048]},\n"
     "    {\"icon\": \"closet\", \"lutron\": [1856, 1880]},\n"
     "    {\"icon\": \"door\", \"lutron\": [2012]},\n"
@@ -163,8 +161,6 @@ static bool room_config_parse_target(const cJSON* item, RoomTarget* out, FuriStr
         }
     }
 
-    // An empty target is kept: the editor shows it, the screen shows it unlit.
-
     return is_valid;
 }
 
@@ -173,12 +169,12 @@ static bool room_config_parse(const cJSON* json, RoomConfig* out, FuriString* er
     const cJSON* kelvins = cJSON_GetObjectItemCaseSensitive(json, "kelvins");
     const cJSON* idle = cJSON_GetObjectItemCaseSensitive(json, "idle_seconds");
     const cJSON* item = NULL;
-    bool is_valid = cJSON_IsArray(targets) && (cJSON_GetArraySize(targets) > 0) &&
+    bool is_valid = cJSON_IsArray(targets) &&
                     (cJSON_GetArraySize(targets) <= (int)ROOM_CONFIG_TARGETS_MAX);
 
     memset(out, 0, sizeof(RoomConfig));
     if(!is_valid) {
-        furi_string_printf(error, "Need 1..%u targets", ROOM_CONFIG_TARGETS_MAX);
+        furi_string_printf(error, "Need up to %u targets", ROOM_CONFIG_TARGETS_MAX);
     }
 
     cJSON_ArrayForEach(item, targets) {
@@ -275,7 +271,9 @@ bool room_config_save(const RoomConfig* config) {
     cJSON* json = cJSON_CreateObject();
     cJSON* targets = cJSON_AddArrayToObject(json, "targets");
     for(size_t i = 0; i < config->target_count; ++i) {
-        cJSON_AddItemToArray(targets, room_config_target_to_json(&config->targets[i]));
+        if(room_config_get_device_count(&config->targets[i]) > 0) {
+            cJSON_AddItemToArray(targets, room_config_target_to_json(&config->targets[i]));
+        }
     }
     cJSON* kelvins = cJSON_AddArrayToObject(json, "kelvins");
     for(size_t i = 0; i < config->kelvin_count; ++i) {
@@ -388,4 +386,88 @@ bool room_config_remove_hue(RoomTarget* target, const char* id) {
     }
     --target->hue_count;
     return true;
+}
+
+size_t room_config_get_device_count(const RoomTarget* target) {
+    furi_check(target);
+    return target->zone_count + target->hue_count;
+}
+
+bool room_config_is_editable_icon(RoomIcon icon) {
+    return (icon < RoomIconCount) && (icon != RoomIconShades);
+}
+
+static void room_config_merge(RoomTarget* into, const RoomTarget* from) {
+    for(size_t i = 0; i < from->zone_count; ++i) {
+        room_config_add_zone(into, from->zones[i], from->zone_names[i]);
+    }
+    for(size_t i = 0; i < from->hue_count; ++i) {
+        room_config_add_hue(into, from->hue[i], from->hue_names[i]);
+    }
+}
+
+void room_config_spread(RoomConfig* config) {
+    furi_check(config);
+
+    RoomTarget* targets = malloc(sizeof(RoomTarget) * ROOM_CONFIG_TARGETS_MAX);
+    memset(targets, 0, sizeof(RoomTarget) * ROOM_CONFIG_TARGETS_MAX);
+    size_t count = 0;
+
+    for(size_t icon = 0; icon < RoomIconCount; ++icon) {
+        if(!room_config_is_editable_icon((RoomIcon)icon)) {
+            continue;
+        }
+        furi_check(count < ROOM_CONFIG_TARGETS_MAX);
+        RoomTarget* target = &targets[count++];
+        target->icon = (RoomIcon)icon;
+        for(size_t i = 0; i < config->target_count; ++i) {
+            if(config->targets[i].icon == (RoomIcon)icon) {
+                room_config_merge(target, &config->targets[i]);
+            }
+        }
+    }
+
+    memcpy(config->targets, targets, sizeof(RoomTarget) * count);
+    config->target_count = count;
+    free(targets);
+}
+
+void room_config_arrange(RoomConfig* config) {
+    room_config_spread(config);
+
+    size_t count = 0;
+    int left = -1;
+    int right = -1;
+    for(size_t i = 0; i < config->target_count; ++i) {
+        if(room_config_get_device_count(&config->targets[i]) == 0) {
+            continue;
+        }
+        if(count != i) {
+            config->targets[count] = config->targets[i];
+        }
+        if(config->targets[count].icon == RoomIconShadeLeft) {
+            left = (int)count;
+        } else if(config->targets[count].icon == RoomIconShadeRight) {
+            right = (int)count;
+        }
+        ++count;
+    }
+    config->target_count = count;
+
+    // Both shades together, selected after the right one.
+    if((left >= 0) && (right >= 0) && (count < ROOM_CONFIG_TARGETS_MAX)) {
+        RoomTarget* both = malloc(sizeof(RoomTarget));
+        memset(both, 0, sizeof(RoomTarget));
+        both->icon = RoomIconShades;
+        room_config_merge(both, &config->targets[left]);
+        room_config_merge(both, &config->targets[right]);
+
+        const size_t at = (size_t)MAX(left, right) + 1;
+        for(size_t i = count; i > at; --i) {
+            config->targets[i] = config->targets[i - 1];
+        }
+        config->targets[at] = *both;
+        config->target_count = count + 1;
+        free(both);
+    }
 }

@@ -1,11 +1,10 @@
 #include "scene_room_view.h"
 
-// The room screen's editor: its symbols, one symbol, and the devices of one
-// symbol. Every change is saved at once; the room screen reads the file when
-// it starts.
+// Room devices: one row for each symbol of the room screen, set to some
+// devices or left unset (an unset symbol is not on the screen). Every change
+// is saved at once; the room screen reads the file when it starts.
 
-#define SCENE_ROOM_INDEX_ADD        (1000U)
-#define SCENE_ROOM_INDEX_START_OVER (1001U)
+#define SCENE_ROOM_INDEX_START_OVER (1000U)
 #define SCENE_ROOM_TEXT_SIZE        (48)
 
 typedef enum {
@@ -32,10 +31,20 @@ static RoomTarget* scene_room_target(SmartHomeSettings* app) {
     return &config->targets[smart_home_room_get_target(app->room)];
 }
 
-static void scene_room_count_text(char* out, size_t size, const RoomTarget* target) {
-    const size_t count = target->zone_count + target->hue_count;
+// "Not set", the one device's name, or how many there are.
+static void scene_room_devices_text(char* out, size_t size, const RoomTarget* target) {
+    const size_t count = room_config_get_device_count(target);
+    const char* name = NULL;
+    if(target->zone_count == 1) {
+        name = target->zone_names[0];
+    } else if(target->hue_count == 1) {
+        name = target->hue_names[0];
+    }
+
     if(count == 0) {
-        snprintf(out, size, "No devices");
+        snprintf(out, size, "Not set");
+    } else if((count == 1) && (name != NULL) && (name[0] != '\0')) {
+        snprintf(out, size, "%s", name);
     } else {
         snprintf(out, size, "%u device%s", (unsigned)count, (count == 1) ? "" : "s");
     }
@@ -73,22 +82,13 @@ static void scene_room_list_fill(SmartHomeSettings* app, SmartHomeSceneRoom* sce
             scene_room_list_item_callback);
     } else {
         for(size_t i = 0; i < config->target_count; ++i) {
-            scene_room_count_text(text, sizeof(text), &config->targets[i]);
+            scene_room_devices_text(text, sizeof(text), &config->targets[i]);
             scene_room_view_add(
                 app,
                 &scene->view,
                 room_config_get_icon_label(config->targets[i].icon),
                 text,
                 i,
-                scene_room_list_item_callback);
-        }
-        if(config->target_count < ROOM_CONFIG_TARGETS_MAX) {
-            scene_room_view_add(
-                app,
-                &scene->view,
-                "Add a symbol",
-                NULL,
-                SCENE_ROOM_INDEX_ADD,
                 scene_room_list_item_callback);
         }
     }
@@ -115,12 +115,6 @@ static void scene_room_list_on_exit(void* context) {
     scene_room_view_clear(app, &scene_room_data(app, SceneIdRoom)->view);
 }
 
-static void scene_room_open_target(SmartHomeSettings* app, size_t target) {
-    smart_home_room_set_target(app->room, target);
-    with_gui(app->gui, { nav_bar_push_location(app->back_nav_bar, "SYMBOL"); });
-    scene_manager_next_scene(app->scene_manager, SceneIdRoomTarget);
-}
-
 static bool scene_room_list_on_event(const SceneManagerEvent* event, void* context) {
     SmartHomeSettings* app = context;
     SmartHomeSceneRoom* scene = scene_room_data(app, SceneIdRoom);
@@ -131,25 +125,22 @@ static bool scene_room_list_on_event(const SceneManagerEvent* event, void* conte
         const uint32_t clicked = scene->clicked;
         if(clicked == SCENE_ROOM_INDEX_START_OVER) {
             memset(config, 0, sizeof(RoomConfig));
-            config->target_count = 1;
-            config->targets[0].icon = RoomIconLamp;
             static const uint32_t kelvins[] = {2200, 2700, 3000, 3500, 4000, 5000, 6500};
             memcpy(config->kelvins, kelvins, sizeof(kelvins));
             config->kelvin_count = COUNT_OF(kelvins);
             config->idle_seconds = 30;
+            room_config_spread(config);
             scene_room_save(app);
             scene->is_broken = false;
             scene_room_list_fill(app, scene);
-        } else if(clicked == SCENE_ROOM_INDEX_ADD) {
-            if(config->target_count < ROOM_CONFIG_TARGETS_MAX) {
-                memset(&config->targets[config->target_count], 0, sizeof(RoomTarget));
-                config->targets[config->target_count].icon = RoomIconLamp;
-                ++config->target_count;
-                scene_room_save(app);
-                scene_room_open_target(app, config->target_count - 1);
-            }
         } else if(clicked < config->target_count) {
-            scene_room_open_target(app, clicked);
+            smart_home_room_set_target(app->room, clicked);
+            with_gui(app->gui, {
+                nav_bar_push_location(
+                    app->back_nav_bar,
+                    smart_home_room_is_shade_target(app->room) ? "SHADE" : "LIGHTS");
+            });
+            scene_manager_next_scene(app->scene_manager, SceneIdRoomDevices);
         }
         consumed = true;
     } else if(event->type == SceneManagerEventTypeBack) {
@@ -166,155 +157,8 @@ const Scene smart_home_scene_room = {
     .data_size = sizeof(SmartHomeSceneRoom),
 };
 
-// One symbol
-
-typedef enum {
-    SceneRoomTargetIndexSymbol,
-    SceneRoomTargetIndexDevices,
-    SceneRoomTargetIndexLeft,
-    SceneRoomTargetIndexRight,
-    SceneRoomTargetIndexRemove,
-} SceneRoomTargetIndex;
-
-static void scene_room_target_item_callback(uint32_t index, void* context) {
-    scene_room_click(context, SceneIdRoomTarget, index);
-}
-
-static void scene_room_target_fill(SmartHomeSettings* app, SmartHomeSceneRoom* scene) {
-    const RoomConfig* config = smart_home_room_get_config(app->room);
-    const size_t index = smart_home_room_get_target(app->room);
-    const RoomTarget* target = &config->targets[index];
-    const uint32_t selected = scene_room_view_get_selected(&scene->view);
-    char text[SCENE_ROOM_TEXT_SIZE];
-
-    scene_room_view_begin_menu(app, &scene->view);
-    scene_room_view_add(
-        app,
-        &scene->view,
-        room_config_get_icon_label(target->icon),
-        "Select for the next symbol",
-        SceneRoomTargetIndexSymbol,
-        scene_room_target_item_callback);
-    scene_room_count_text(text, sizeof(text), target);
-    scene_room_view_add(
-        app,
-        &scene->view,
-        "Devices",
-        text,
-        SceneRoomTargetIndexDevices,
-        scene_room_target_item_callback);
-    if(index > 0) {
-        scene_room_view_add(
-            app,
-            &scene->view,
-            "Move left",
-            NULL,
-            SceneRoomTargetIndexLeft,
-            scene_room_target_item_callback);
-    }
-    if(index + 1 < config->target_count) {
-        scene_room_view_add(
-            app,
-            &scene->view,
-            "Move right",
-            NULL,
-            SceneRoomTargetIndexRight,
-            scene_room_target_item_callback);
-    }
-    if(config->target_count > 1) {
-        scene_room_view_add(
-            app,
-            &scene->view,
-            "Remove this symbol",
-            NULL,
-            SceneRoomTargetIndexRemove,
-            scene_room_target_item_callback);
-    }
-    scene_room_view_end_menu(app, &scene->view, selected);
-}
-
-static void scene_room_target_on_enter(void* context) {
-    SmartHomeSettings* app = context;
-    SmartHomeSceneRoom* scene = scene_room_data(app, SceneIdRoomTarget);
-    memset(&scene->view, 0, sizeof(scene->view));
-    scene_room_target_fill(app, scene);
-}
-
-static void scene_room_target_on_exit(void* context) {
-    SmartHomeSettings* app = context;
-    scene_room_view_clear(app, &scene_room_data(app, SceneIdRoomTarget)->view);
-}
-
-static void scene_room_target_move(SmartHomeSettings* app, size_t from, size_t to) {
-    RoomConfig* config = smart_home_room_get_config(app->room);
-    const RoomTarget moved = config->targets[from];
-    config->targets[from] = config->targets[to];
-    config->targets[to] = moved;
-    smart_home_room_set_target(app->room, to);
-    scene_room_save(app);
-}
-
-static bool scene_room_target_on_event(const SceneManagerEvent* event, void* context) {
-    SmartHomeSettings* app = context;
-    SmartHomeSceneRoom* scene = scene_room_data(app, SceneIdRoomTarget);
-    RoomConfig* config = smart_home_room_get_config(app->room);
-    const size_t index = smart_home_room_get_target(app->room);
-    RoomTarget* target = &config->targets[index];
-    bool consumed = false;
-
-    if((event->type == SceneManagerEventTypeCustom) && (event->event == SceneRoomEventClicked)) {
-        switch(scene->clicked) {
-        case SceneRoomTargetIndexSymbol:
-            target->icon = (RoomIcon)((target->icon + 1) % RoomIconCount);
-            scene_room_save(app);
-            scene_room_target_fill(app, scene);
-            break;
-        case SceneRoomTargetIndexDevices:
-            with_gui(app->gui, { nav_bar_push_location(app->back_nav_bar, "DEVICES"); });
-            scene_manager_next_scene(app->scene_manager, SceneIdRoomDevices);
-            break;
-        case SceneRoomTargetIndexLeft:
-            if(index > 0) {
-                scene_room_target_move(app, index, index - 1);
-                scene_room_target_fill(app, scene);
-            }
-            break;
-        case SceneRoomTargetIndexRight:
-            if(index + 1 < config->target_count) {
-                scene_room_target_move(app, index, index + 1);
-                scene_room_target_fill(app, scene);
-            }
-            break;
-        case SceneRoomTargetIndexRemove:
-            if(config->target_count > 1) {
-                for(size_t i = index; i + 1 < config->target_count; ++i) {
-                    config->targets[i] = config->targets[i + 1];
-                }
-                --config->target_count;
-                scene_room_save(app);
-                scene_room_pop_location(app);
-                scene_manager_previous_scene(app->scene_manager);
-            }
-            break;
-        default:
-            break;
-        }
-        consumed = true;
-    } else if(event->type == SceneManagerEventTypeBack) {
-        scene_room_pop_location(app);
-    }
-
-    return consumed;
-}
-
-const Scene smart_home_scene_room_target = {
-    .enter_callback = scene_room_target_on_enter,
-    .exit_callback = scene_room_target_on_exit,
-    .event_callback = scene_room_target_on_event,
-    .data_size = sizeof(SmartHomeSceneRoom),
-};
-
-// Devices of one symbol: add from a source, or select one to remove it.
+// Devices of one symbol: browse for more, or select one to remove it. A shade
+// takes Lutron shades; a light takes Lutron and Hue lights.
 
 #define SCENE_ROOM_DEVICES_ADD_LUTRON (1000U)
 #define SCENE_ROOM_DEVICES_ADD_HUE    (1001U)
@@ -326,6 +170,7 @@ static void scene_room_devices_item_callback(uint32_t index, void* context) {
 
 static void scene_room_devices_fill(SmartHomeSettings* app, SmartHomeSceneRoom* scene) {
     const RoomTarget* target = scene_room_target(app);
+    const bool is_shade = smart_home_room_is_shade_target(app->room);
     const uint32_t selected = scene_room_view_get_selected(&scene->view);
     char text[SCENE_ROOM_TEXT_SIZE];
 
@@ -333,17 +178,19 @@ static void scene_room_devices_fill(SmartHomeSettings* app, SmartHomeSceneRoom* 
     scene_room_view_add(
         app,
         &scene->view,
-        "Add Lutron devices",
+        is_shade ? "Browse Lutron shades" : "Browse Lutron lights",
         smart_home_room_is_paired(SmartHomeRoomSourceLutron) ? NULL : "Pair a processor first",
         SCENE_ROOM_DEVICES_ADD_LUTRON,
         scene_room_devices_item_callback);
-    scene_room_view_add(
-        app,
-        &scene->view,
-        "Add Hue lights",
-        smart_home_room_is_paired(SmartHomeRoomSourceHue) ? NULL : "Pair a bridge first",
-        SCENE_ROOM_DEVICES_ADD_HUE,
-        scene_room_devices_item_callback);
+    if(!is_shade) {
+        scene_room_view_add(
+            app,
+            &scene->view,
+            "Browse Hue lights",
+            smart_home_room_is_paired(SmartHomeRoomSourceHue) ? NULL : "Pair a bridge first",
+            SCENE_ROOM_DEVICES_ADD_HUE,
+            scene_room_devices_item_callback);
+    }
 
     for(size_t i = 0; i < target->zone_count; ++i) {
         const char* name = target->zone_names[i];

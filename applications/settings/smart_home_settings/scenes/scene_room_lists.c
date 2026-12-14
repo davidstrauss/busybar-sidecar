@@ -11,6 +11,7 @@ typedef enum {
 typedef struct {
     SceneRoomView view;
     _Atomic uint32_t clicked;
+    bool is_restored; /**< Groups: the last group has been selected. */
 } SmartHomeSceneRoomList;
 
 static SmartHomeSceneRoomList* scene_room_lists_data(SmartHomeSettings* app, SceneId id) {
@@ -65,7 +66,13 @@ static void scene_room_groups_show(SmartHomeSettings* app, SmartHomeSceneRoomLis
         return;
     }
 
-    const uint32_t selected = scene_room_view_get_selected(&scene->view);
+    // The first time the list is shown, start at the group last opened.
+    uint32_t selected = scene_room_view_get_selected(&scene->view);
+    if(!scene->is_restored) {
+        const int last = smart_home_room_get_last_group(app->room);
+        selected = (last >= 0) ? (uint32_t)last : 0;
+        scene->is_restored = true;
+    }
     scene_room_view_begin_menu(app, &scene->view);
     for(size_t i = 0; i < list->count; ++i) {
         scene_room_view_add(
@@ -83,6 +90,7 @@ static void scene_room_groups_on_enter(void* context) {
     SmartHomeSettings* app = context;
     SmartHomeSceneRoomList* scene = scene_room_lists_data(app, SceneIdRoomGroups);
     memset(&scene->view, 0, sizeof(scene->view));
+    scene->is_restored = false;
     scene_room_groups_show(app, scene);
 }
 
@@ -106,7 +114,8 @@ static bool scene_room_groups_on_event(const SceneManagerEvent* event, void* con
                 smart_home_room_load_items(app->room, scene->clicked);
                 with_gui(app->gui, {
                     nav_bar_push_location(
-                        app->back_nav_bar, scene_room_lists_is_lutron(app) ? "ZONES" : "LIGHTS");
+                        app->back_nav_bar,
+                        smart_home_room_is_shade_target(app->room) ? "SHADES" : "LIGHTS");
                 });
                 scene_manager_next_scene(app->scene_manager, SceneIdRoomItems);
             }
@@ -137,14 +146,14 @@ static void scene_room_items_item_callback(uint32_t index, void* context) {
 
 static void scene_room_items_show(SmartHomeSettings* app, SmartHomeSceneRoomList* scene) {
     const SmartHomeRoomList* list = smart_home_room_get_items(app->room);
-    const bool is_lutron = scene_room_lists_is_lutron(app);
+    const bool is_shades = smart_home_room_is_shade_target(app->room);
 
     if(!scene_room_lists_show_state(
            app,
            &scene->view,
            list,
-           is_lutron ? "Reading the zones" : "Reading the lights",
-           is_lutron ? "No zones in this area" : "No lights here")) {
+           is_shades ? "Reading the shades" : "Reading the lights",
+           is_shades ? "No shades in this area" : "No lights here")) {
         return;
     }
 

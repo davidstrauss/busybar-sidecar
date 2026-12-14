@@ -23,6 +23,7 @@ extern "C" {
 typedef enum {
     SmartHomeRoomSourceLutron,
     SmartHomeRoomSourceHue,
+    SmartHomeRoomSourceCount,
 } SmartHomeRoomSource;
 
 /** One entry of a list: a Lutron area or zone, or a Hue room, zone or light. */
@@ -64,9 +65,12 @@ bool smart_home_room_load_config(SmartHomeRoom* instance, FuriString* error);
 /** Write room.json. */
 bool smart_home_room_save_config(SmartHomeRoom* instance);
 
-/** The symbol being edited. */
+/** The symbol being edited; the room is held with one symbol per target. */
 size_t smart_home_room_get_target(const SmartHomeRoom* instance);
 void smart_home_room_set_target(SmartHomeRoom* instance, size_t target);
+
+/** Whether the symbol being edited is a shade: browsing lists shades, else lights. */
+bool smart_home_room_is_shade_target(const SmartHomeRoom* instance);
 
 /** The source being browsed. */
 SmartHomeRoomSource smart_home_room_get_source(const SmartHomeRoom* instance);
@@ -86,6 +90,14 @@ void smart_home_room_cancel(SmartHomeRoom* instance);
 /** The group list and the item list; read only after AppEventRoomCatalogDone. */
 const SmartHomeRoomList* smart_home_room_get_groups(const SmartHomeRoom* instance);
 const SmartHomeRoomList* smart_home_room_get_items(const SmartHomeRoom* instance);
+
+/**
+ * @brief The group of the group list last opened from this source, kept while
+ * the settings are open, so browsing again starts there.
+ *
+ * @return its index in the group list, or -1
+ */
+int smart_home_room_get_last_group(const SmartHomeRoom* instance);
 
 /** The group whose items are listed. */
 const SmartHomeRoomEntry* smart_home_room_get_group(const SmartHomeRoom* instance);

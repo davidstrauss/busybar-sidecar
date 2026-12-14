@@ -3,6 +3,7 @@
 #include <cjson/cJSON.h>
 #include <lutron/lutron_leap.h>
 #include <lutron/lutron_pairing.h>
+#include <lutron/lutron_zone.h>
 #include <hue/hue_bridge.h>
 #include <hue/hue_clip.h>
 #include <storage/storage.h>
@@ -12,6 +13,8 @@
 // TLS handshakes and the Hue light list.
 #define SMART_HOME_ROOM_STACK_SIZE       (16U * 1024U)
 #define SMART_HOME_ROOM_CONNECT_MS       (20000U)
+#define SMART_HOME_ROOM_GRACE_MS         (30000U)
+#define SMART_HOME_ROOM_GRACE_RETRY_MS   (2000U)
 #define SMART_HOME_ROOM_READ_MS          (10000U)
 #define SMART_HOME_ROOM_HUE_RESPONSE_MAX (64U * 1024U)
 #define SMART_HOME_ROOM_URL_SIZE         (48)
@@ -34,6 +37,9 @@ struct SmartHomeRoom {
     size_t target;
     SmartHomeRoomSource source;
     size_t group;
+    // The group last opened from each source, to select it again.
+    SmartHomeRoomEntry last_groups[SmartHomeRoomSourceCount];
+    bool has_last_group[SmartHomeRoomSourceCount];
 
     FuriThread* thread;
     volatile bool should_stop;
@@ -102,14 +108,23 @@ static const char*
         return "No Lutron processor is paired";
     }
     lutron_pairing_get_tls(lutron->pairing, &lutron->tls);
-    if(!lutron_leap_open(
-           lutron->leap,
-           lutron->pairing->host,
-           LUTRON_LEAP_PORT,
-           &lutron->tls,
-           SMART_HOME_ROOM_CONNECT_MS)) {
+
+    // Wi-Fi may still be coming up: keep trying for a while before giving up.
+    const uint32_t started_tick = furi_get_tick();
+    while(!lutron_leap_open(
+        lutron->leap,
+        lutron->pairing->host,
+        LUTRON_LEAP_PORT,
+        &lutron->tls,
+        SMART_HOME_ROOM_CONNECT_MS)) {
         FURI_LOG_W(TAG, "LEAP: %s", lutron_leap_get_error(lutron->leap));
-        return "Cannot reach the processor";
+        const bool is_late = (furi_get_tick() - started_tick) >=
+                             furi_ms_to_ticks(SMART_HOME_ROOM_GRACE_MS);
+        if(instance->should_stop || is_late) {
+            return "Cannot reach the processor";
+        }
+        lutron_leap_close(lutron->leap);
+        furi_delay_ms(SMART_HOME_ROOM_GRACE_RETRY_MS);
     }
     return NULL;
 }
@@ -191,17 +206,19 @@ static const char* smart_home_room_lutron_zones(SmartHomeRoom* instance) {
         if(response == NULL) {
             error = "The processor did not list the zones";
         }
+        const bool want_shades = smart_home_room_is_shade_target(instance);
         cJSON_ArrayForEach(zone, lutron_leap_get_body_item(response, "Zones")) {
+            const char* control_type = smart_home_room_get_string(zone, "ControlType");
+            if(lutron_zone_control_type_is_shade(control_type) != want_shades) {
+                continue;
+            }
             SmartHomeRoomEntry* entry = smart_home_room_list_add(&instance->items);
             if(entry == NULL) {
                 break;
             }
             entry->number = lutron_leap_get_href_id(zone);
             strlcpy(entry->name, smart_home_room_get_string(zone, "Name"), sizeof(entry->name));
-            strlcpy(
-                entry->detail,
-                smart_home_room_get_string(zone, "ControlType"),
-                sizeof(entry->detail));
+            strlcpy(entry->detail, control_type, sizeof(entry->detail));
         }
         cJSON_Delete(response);
     }
@@ -479,7 +496,17 @@ RoomConfig* smart_home_room_get_config(SmartHomeRoom* instance) {
 
 bool smart_home_room_load_config(SmartHomeRoom* instance, FuriString* error) {
     furi_check(instance);
-    return room_config_load(&instance->config, error);
+    const bool is_loaded = room_config_load(&instance->config, error);
+    if(is_loaded) {
+        room_config_spread(&instance->config);
+    }
+    return is_loaded;
+}
+
+bool smart_home_room_is_shade_target(const SmartHomeRoom* instance) {
+    furi_check(instance);
+    const RoomIcon icon = instance->config.targets[instance->target].icon;
+    return (icon == RoomIconShadeLeft) || (icon == RoomIconShadeRight);
 }
 
 bool smart_home_room_save_config(SmartHomeRoom* instance) {
@@ -526,6 +553,8 @@ void smart_home_room_load_items(SmartHomeRoom* instance, size_t group) {
     furi_check(group < instance->groups.count);
     smart_home_room_join(instance);
     instance->group = group;
+    instance->last_groups[instance->source] = instance->groups.entries[group];
+    instance->has_last_group[instance->source] = true;
     smart_home_room_list_start(&instance->items);
     smart_home_room_start(instance, SmartHomeRoomJobItems);
 }
@@ -543,6 +572,21 @@ const SmartHomeRoomList* smart_home_room_get_groups(const SmartHomeRoom* instanc
 const SmartHomeRoomList* smart_home_room_get_items(const SmartHomeRoom* instance) {
     furi_check(instance);
     return &instance->items;
+}
+
+int smart_home_room_get_last_group(const SmartHomeRoom* instance) {
+    furi_check(instance);
+    if(instance->groups.is_loading || !instance->has_last_group[instance->source]) {
+        return -1;
+    }
+    const SmartHomeRoomEntry* last = &instance->last_groups[instance->source];
+    for(size_t i = 0; i < instance->groups.count; ++i) {
+        const SmartHomeRoomEntry* entry = &instance->groups.entries[i];
+        if((entry->number == last->number) && (strcmp(entry->id, last->id) == 0)) {
+            return (int)i;
+        }
+    }
+    return -1;
 }
 
 const SmartHomeRoomEntry* smart_home_room_get_group(const SmartHomeRoom* instance) {

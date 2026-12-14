@@ -24,7 +24,6 @@ typedef enum {
     SceneIdLanConnect,
 
     SceneIdRoom,
-    SceneIdRoomTarget,
     SceneIdRoomDevices,
     SceneIdRoomGroups,
     SceneIdRoomItems,

@@ -2,12 +2,14 @@
  * @file room_config.h
  * @brief What a room screen controls, from a JSON file on the SD card.
  *
- * The file lists the targets in screen order; each is an icon and the zones
- * it drives together: Lutron zone numbers, Hue resource ids, or both. A Hue
- * id may be a light or a grouped light (a Hue room or zone); `hue lights`
- * lists the light ids. Each target may also name its devices, for the editor
- * in Settings > Smart home > Room, which writes this file. A default for the
- * main suite is written on first use.
+ * The file lists the symbols that are set; each is an icon and the devices it
+ * drives together: Lutron zone numbers, Hue resource ids, or both. A Hue id
+ * may be a light or a grouped light (a Hue room or zone); `hue lights` lists
+ * the light ids. Each target may also name its devices, for the editor in
+ * Settings > Smart home > Room devices, which writes this file. The screen
+ * shows the symbols in a fixed order and adds "Both shades" itself (see
+ * room_config_arrange()). A default for the main suite is written on first
+ * use.
  *
  * @code{.json}
  * {
@@ -115,6 +117,25 @@ bool room_config_remove_hue(RoomTarget* target, const char* id);
 
 /** Index of a Hue id in a target, or -1. */
 int room_config_find_hue(const RoomTarget* target, const char* id);
+
+/** Lutron zones plus Hue ids in a target. */
+size_t room_config_get_device_count(const RoomTarget* target);
+
+/** Whether a symbol is set in the editor: all but "Both shades", which is derived. */
+bool room_config_is_editable_icon(RoomIcon icon);
+
+/**
+ * @brief The editor's form: one target for each editable symbol, in symbol
+ * order, possibly empty. Targets of the same symbol are merged; "Both shades"
+ * is dropped.
+ */
+void room_config_spread(RoomConfig* config);
+
+/**
+ * @brief The screen's form: the symbols that have devices, in symbol order,
+ * and "Both shades" after the right shade when both shades are set.
+ */
+void room_config_arrange(RoomConfig* config);
 
 #ifdef __cplusplus
 }

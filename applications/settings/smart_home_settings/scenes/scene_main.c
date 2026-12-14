@@ -87,8 +87,8 @@ static void smart_home_scene_main_on_enter(void* context) {
 
             submenu_add_item(
                 scene->submenus[display],
-                "Room screen",
-                add_callback ? "Symbols and their devices" : NULL,
+                "Room devices",
+                add_callback ? "What each symbol controls" : NULL,
                 SceneSubmenuIndexRoom,
                 add_callback ? smart_home_scene_main_submenu_item_callback : NULL,
                 app);
@@ -157,7 +157,7 @@ static bool smart_home_scene_main_on_event(const SceneManagerEvent* event, void*
                 scene_manager_next_scene(app->scene_manager, SceneIdHomeAssistant);
             } else if(scene->menu_idx == SceneSubmenuIndexRoom) {
                 smart_home_settings_open_room(app);
-                with_gui(app->gui, { nav_bar_push_location(app->back_nav_bar, "ROOM"); });
+                with_gui(app->gui, { nav_bar_push_location(app->back_nav_bar, "ROOM DEVICES"); });
                 scene_manager_next_scene(app->scene_manager, SceneIdRoom);
             } else if(
                 (scene->menu_idx >= SceneSubmenuIndexWiim) &&

@@ -514,7 +514,15 @@ static RoomApp* room_app_alloc(void) {
     memset(instance, 0, sizeof(RoomApp));
 
     FuriString* error = furi_string_alloc();
-    if(!room_config_load(&instance->config, error)) {
+    bool is_loaded = room_config_load(&instance->config, error);
+    if(is_loaded) {
+        room_config_arrange(&instance->config);
+        if(instance->config.target_count == 0) {
+            furi_string_set_str(error, "No room devices are set");
+            is_loaded = false;
+        }
+    }
+    if(!is_loaded) {
         FURI_LOG_E(TAG, "Room settings: %s", furi_string_get_cstr(error));
         free(instance);
         instance = NULL;

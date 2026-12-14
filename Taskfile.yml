@@ -75,6 +75,11 @@ tasks:
         (cd dist/sidecar && sha256sum "$name" > "$name.sha256")
         echo "dist/sidecar/$name"
 
+  lutron:assets:
+    desc: Build Lutron's published pairing certificate into the firmware (writes an ignored file, lib/lutron/lutron_lap_assets.inc)
+    cmds:
+      - python3 -I scripts/lutron/gen_lap_assets.py lib/lutron/lutron_lap_assets.inc
+
   resources:upload:
     desc: Build and upload the U5 resources over USB
     cmds:

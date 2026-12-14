@@ -1,0 +1,9 @@
+App(
+    appid="lutron_cli",
+    name="lutron",
+    targets=["f20", "f21", "f22"],
+    apptype=FlipperAppType.CLICMD,
+    entry_point="lutron_cli_command",
+    # RSA key generation, mutual TLS with an RSA client key, cJSON parsing
+    stack_size=16 * 1024,
+)

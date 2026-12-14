@@ -143,6 +143,8 @@
         "fetch",
         "lan_http",
         "wiim",
+        "room",
+        "lutron",
         "hue",
         "storage_utils",
         "js_app",

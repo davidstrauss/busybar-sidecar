@@ -1,0 +1,26 @@
+Import("env")
+
+env.Append(
+    CPPPATH=[
+        Dir(".").srcnode(),
+    ],
+    LINT_SOURCES=[
+        Dir(".").srcnode(),
+    ],
+)
+
+libenv = env.Clone(FW_LIB_NAME="lutron")
+libenv.ApplyLibFlags()
+
+sources = libenv.Glob("*.c", source=True)
+objects = libenv.Object(sources)
+
+# lutron_pairing.c includes this ignored, generated file only if it exists
+# (task lutron:assets); make its appearance trigger a rebuild.
+lap_assets = File("lutron_lap_assets.inc").srcnode()
+if lap_assets.exists():
+    libenv.Depends(objects, lap_assets)
+
+lib = libenv.StaticLibrary("${FW_LIB_NAME}", objects)
+libenv.Install("${LIB_DIST_DIR}", lib)
+Return("lib")

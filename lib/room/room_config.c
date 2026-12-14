@@ -1,0 +1,391 @@
+#include "room_config.h"
+
+#include <cjson/cJSON.h>
+#include <storage/storage.h>
+#include <hue/hue_bridge.h>
+
+#define TAG "RoomConfig"
+
+#define ROOM_CONFIG_DIR_PATH  EXT_PATH("apps_data/room")
+#define ROOM_CONFIG_FILE_PATH ROOM_CONFIG_DIR_PATH "/room.json"
+#define ROOM_CONFIG_FILE_MAX  (8U * 1024U)
+#define ROOM_CONFIG_READ_SIZE (256U)
+
+#define ROOM_CONFIG_KELVIN_MIN   (1400)
+#define ROOM_CONFIG_KELVIN_MAX   (10000)
+#define ROOM_CONFIG_IDLE_DEFAULT (30U)
+#define ROOM_CONFIG_IDLE_MIN     (5)
+#define ROOM_CONFIG_IDLE_MAX     (3600)
+
+// The main suite: the two blackout shades, each and together, then the
+// bedroom's tunable lights, the closet, the vestibule and the bath (without
+// its exhaust fan).
+static const char room_config_default[] =
+    "{\n"
+    "  \"targets\": [\n"
+    "    {\"icon\": \"shade_left\", \"lutron\": [2572]},\n"
+    "    {\"icon\": \"shade_right\", \"lutron\": [4136]},\n"
+    "    {\"icon\": \"shades\", \"lutron\": [2572, 4136]},\n"
+    "    {\"icon\": \"bed\", \"lutron\": [3948, 3965, 3977, 3989, 4000, 4012, 4024, 5197, 4036, 4048]},\n"
+    "    {\"icon\": \"closet\", \"lutron\": [1856, 1880]},\n"
+    "    {\"icon\": \"door\", \"lutron\": [2012]},\n"
+    "    {\"icon\": \"bath\", \"lutron\": [1720, 1736, 5031]}\n"
+    "  ],\n"
+    "  \"kelvins\": [2200, 2700, 3000, 3500, 4000, 5000, 6500],\n"
+    "  \"idle_seconds\": 30\n"
+    "}\n";
+
+static const char* const room_config_icon_names[RoomIconCount] = {
+    [RoomIconShadeLeft] = "shade_left",
+    [RoomIconShadeRight] = "shade_right",
+    [RoomIconShades] = "shades",
+    [RoomIconBed] = "bed",
+    [RoomIconCloset] = "closet",
+    [RoomIconDoor] = "door",
+    [RoomIconBath] = "bath",
+    [RoomIconLamp] = "lamp",
+};
+
+static const char* const room_config_icon_labels[RoomIconCount] = {
+    [RoomIconShadeLeft] = "Left shade",
+    [RoomIconShadeRight] = "Right shade",
+    [RoomIconShades] = "Both shades",
+    [RoomIconBed] = "Bed",
+    [RoomIconCloset] = "Closet",
+    [RoomIconDoor] = "Door",
+    [RoomIconBath] = "Bath",
+    [RoomIconLamp] = "Lamp",
+};
+
+static bool room_config_read(FuriString* out) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+    char chunk[ROOM_CONFIG_READ_SIZE + 1];
+
+    bool success = storage_file_open(file, ROOM_CONFIG_FILE_PATH, FSAM_READ, FSOM_OPEN_EXISTING) &&
+                   (storage_file_size(file) <= ROOM_CONFIG_FILE_MAX);
+    furi_string_reset(out);
+    size_t size = 0;
+    while(success && ((size = storage_file_read(file, chunk, ROOM_CONFIG_READ_SIZE)) > 0)) {
+        chunk[size] = '\0';
+        furi_string_cat_str(out, chunk);
+    }
+
+    storage_file_close(file);
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+    return success;
+}
+
+static void room_config_write_default(void) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+    const size_t size = strlen(room_config_default);
+
+    const bool success =
+        storage_simply_mkpath(storage, ROOM_CONFIG_DIR_PATH) &&
+        storage_file_open(file, ROOM_CONFIG_FILE_PATH, FSAM_WRITE, FSOM_CREATE_NEW) &&
+        (storage_file_write(file, room_config_default, size) == size);
+    if(success) {
+        FURI_LOG_I(TAG, "Wrote the default %s", ROOM_CONFIG_FILE_PATH);
+    }
+
+    storage_file_close(file);
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+}
+
+static bool room_config_parse_icon(const cJSON* item, RoomIcon* out) {
+    bool is_known = false;
+    for(size_t i = 0; cJSON_IsString(item) && (i < RoomIconCount) && !is_known; ++i) {
+        if(strcmp(item->valuestring, room_config_icon_names[i]) == 0) {
+            *out = (RoomIcon)i;
+            is_known = true;
+        }
+    }
+    return is_known;
+}
+
+static bool room_config_parse_target(const cJSON* item, RoomTarget* out, FuriString* error) {
+    const cJSON* zones = cJSON_GetObjectItemCaseSensitive(item, "lutron");
+    const cJSON* zone = NULL;
+    bool is_valid =
+        room_config_parse_icon(cJSON_GetObjectItemCaseSensitive(item, "icon"), &out->icon);
+
+    if(!is_valid) {
+        furi_string_set_str(error, "A target has no known icon");
+    }
+
+    out->zone_count = 0;
+    cJSON_ArrayForEach(zone, zones) {
+        if(!is_valid) {
+            break;
+        }
+        if(!cJSON_IsNumber(zone) || (zone->valuedouble < 1) ||
+           (out->zone_count >= ROOM_CONFIG_ZONES_MAX)) {
+            furi_string_set_str(error, "A target has a bad zone or too many zones");
+            is_valid = false;
+        } else {
+            out->zones[out->zone_count++] = (uint32_t)zone->valuedouble;
+        }
+    }
+
+    const cJSON* hue_ids = cJSON_GetObjectItemCaseSensitive(item, "hue");
+    const cJSON* hue_id = NULL;
+    out->hue_count = 0;
+    cJSON_ArrayForEach(hue_id, hue_ids) {
+        if(!is_valid) {
+            break;
+        }
+        if(!cJSON_IsString(hue_id) || !hue_bridge_is_valid_resource_id(hue_id->valuestring) ||
+           (out->hue_count >= ROOM_CONFIG_HUE_MAX)) {
+            furi_string_set_str(error, "A target has a bad Hue id or too many Hue ids");
+            is_valid = false;
+        } else {
+            strlcpy(out->hue[out->hue_count++], hue_id->valuestring, ROOM_CONFIG_HUE_ID_SIZE);
+        }
+    }
+
+    // Names are for the editor only; a missing or odd one is left empty.
+    const cJSON* names = cJSON_GetObjectItemCaseSensitive(item, "names");
+    char key[ROOM_CONFIG_HUE_ID_SIZE];
+    for(size_t i = 0; is_valid && (i < out->zone_count); ++i) {
+        snprintf(key, sizeof(key), "%lu", out->zones[i]);
+        const cJSON* name = cJSON_GetObjectItemCaseSensitive(names, key);
+        if(cJSON_IsString(name)) {
+            strlcpy(out->zone_names[i], name->valuestring, ROOM_CONFIG_NAME_SIZE);
+        }
+    }
+    for(size_t i = 0; is_valid && (i < out->hue_count); ++i) {
+        const cJSON* name = cJSON_GetObjectItemCaseSensitive(names, out->hue[i]);
+        if(cJSON_IsString(name)) {
+            strlcpy(out->hue_names[i], name->valuestring, ROOM_CONFIG_NAME_SIZE);
+        }
+    }
+
+    // An empty target is kept: the editor shows it, the screen shows it unlit.
+
+    return is_valid;
+}
+
+static bool room_config_parse(const cJSON* json, RoomConfig* out, FuriString* error) {
+    const cJSON* targets = cJSON_GetObjectItemCaseSensitive(json, "targets");
+    const cJSON* kelvins = cJSON_GetObjectItemCaseSensitive(json, "kelvins");
+    const cJSON* idle = cJSON_GetObjectItemCaseSensitive(json, "idle_seconds");
+    const cJSON* item = NULL;
+    bool is_valid = cJSON_IsArray(targets) && (cJSON_GetArraySize(targets) > 0) &&
+                    (cJSON_GetArraySize(targets) <= (int)ROOM_CONFIG_TARGETS_MAX);
+
+    memset(out, 0, sizeof(RoomConfig));
+    if(!is_valid) {
+        furi_string_printf(error, "Need 1..%u targets", ROOM_CONFIG_TARGETS_MAX);
+    }
+
+    cJSON_ArrayForEach(item, targets) {
+        if(!is_valid) {
+            break;
+        }
+        is_valid = room_config_parse_target(item, &out->targets[out->target_count], error);
+        out->target_count += is_valid ? 1 : 0;
+    }
+
+    cJSON_ArrayForEach(item, kelvins) {
+        const bool is_kelvin = cJSON_IsNumber(item) &&
+                               (item->valuedouble >= ROOM_CONFIG_KELVIN_MIN) &&
+                               (item->valuedouble <= ROOM_CONFIG_KELVIN_MAX);
+        const bool is_ascending =
+            (out->kelvin_count == 0) ||
+            ((uint32_t)item->valuedouble > out->kelvins[out->kelvin_count - 1]);
+        if(is_valid && is_kelvin && is_ascending &&
+           (out->kelvin_count < ROOM_CONFIG_KELVINS_MAX)) {
+            out->kelvins[out->kelvin_count++] = (uint32_t)item->valuedouble;
+        } else if(is_valid) {
+            furi_string_printf(
+                error,
+                "kelvins: up to %u ascending values in %d..%d",
+                ROOM_CONFIG_KELVINS_MAX,
+                ROOM_CONFIG_KELVIN_MIN,
+                ROOM_CONFIG_KELVIN_MAX);
+            is_valid = false;
+        }
+    }
+
+    out->idle_seconds = ROOM_CONFIG_IDLE_DEFAULT;
+    if(cJSON_IsNumber(idle) && (idle->valuedouble >= ROOM_CONFIG_IDLE_MIN) &&
+       (idle->valuedouble <= ROOM_CONFIG_IDLE_MAX)) {
+        out->idle_seconds = (uint32_t)idle->valuedouble;
+    }
+
+    return is_valid;
+}
+
+bool room_config_load(RoomConfig* out, FuriString* error) {
+    furi_check(out);
+    furi_check(error);
+
+    FuriString* text = furi_string_alloc();
+    bool is_loaded = false;
+
+    if(!room_config_read(text)) {
+        room_config_write_default();
+        furi_string_set_str(text, room_config_default);
+    }
+
+    cJSON* json = cJSON_ParseWithLength(furi_string_get_cstr(text), furi_string_size(text));
+    if(json == NULL) {
+        furi_string_set_str(error, ROOM_CONFIG_FILE_PATH " is not valid JSON");
+    } else {
+        is_loaded = room_config_parse(json, out, error);
+    }
+
+    cJSON_Delete(json);
+    furi_string_free(text);
+    return is_loaded;
+}
+
+static cJSON* room_config_target_to_json(const RoomTarget* target) {
+    cJSON* item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "icon", room_config_icon_names[target->icon]);
+
+    cJSON* zones = cJSON_AddArrayToObject(item, "lutron");
+    cJSON* hue = cJSON_AddArrayToObject(item, "hue");
+    cJSON* names = cJSON_AddObjectToObject(item, "names");
+    char key[ROOM_CONFIG_HUE_ID_SIZE];
+
+    for(size_t i = 0; i < target->zone_count; ++i) {
+        cJSON_AddItemToArray(zones, cJSON_CreateNumber(target->zones[i]));
+        if(target->zone_names[i][0] != '\0') {
+            snprintf(key, sizeof(key), "%lu", target->zones[i]);
+            cJSON_AddStringToObject(names, key, target->zone_names[i]);
+        }
+    }
+    for(size_t i = 0; i < target->hue_count; ++i) {
+        cJSON_AddItemToArray(hue, cJSON_CreateString(target->hue[i]));
+        if(target->hue_names[i][0] != '\0') {
+            cJSON_AddStringToObject(names, target->hue[i], target->hue_names[i]);
+        }
+    }
+
+    return item;
+}
+
+bool room_config_save(const RoomConfig* config) {
+    furi_check(config);
+
+    cJSON* json = cJSON_CreateObject();
+    cJSON* targets = cJSON_AddArrayToObject(json, "targets");
+    for(size_t i = 0; i < config->target_count; ++i) {
+        cJSON_AddItemToArray(targets, room_config_target_to_json(&config->targets[i]));
+    }
+    cJSON* kelvins = cJSON_AddArrayToObject(json, "kelvins");
+    for(size_t i = 0; i < config->kelvin_count; ++i) {
+        cJSON_AddItemToArray(kelvins, cJSON_CreateNumber(config->kelvins[i]));
+    }
+    cJSON_AddNumberToObject(json, "idle_seconds", config->idle_seconds);
+
+    char* text = cJSON_Print(json);
+    cJSON_Delete(json);
+    if(text == NULL) {
+        return false;
+    }
+
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+    const size_t size = strlen(text);
+    const bool success =
+        storage_simply_mkpath(storage, ROOM_CONFIG_DIR_PATH) &&
+        storage_file_open(file, ROOM_CONFIG_FILE_PATH, FSAM_WRITE, FSOM_CREATE_ALWAYS) &&
+        (storage_file_write(file, text, size) == size);
+    storage_file_close(file);
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+
+    cJSON_free(text);
+    if(!success) {
+        FURI_LOG_E(TAG, "Writing %s failed", ROOM_CONFIG_FILE_PATH);
+    }
+    return success;
+}
+
+const char* room_config_get_icon_label(RoomIcon icon) {
+    furi_check(icon < RoomIconCount);
+    return room_config_icon_labels[icon];
+}
+
+static void room_config_set_name(char* out, const char* name) {
+    strlcpy(out, (name != NULL) ? name : "", ROOM_CONFIG_NAME_SIZE);
+}
+
+int room_config_find_zone(const RoomTarget* target, uint32_t zone) {
+    furi_check(target);
+    for(size_t i = 0; i < target->zone_count; ++i) {
+        if(target->zones[i] == zone) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+bool room_config_add_zone(RoomTarget* target, uint32_t zone, const char* name) {
+    furi_check(target);
+    if(room_config_find_zone(target, zone) >= 0) {
+        return true;
+    }
+    if(target->zone_count >= ROOM_CONFIG_ZONES_MAX) {
+        return false;
+    }
+    target->zones[target->zone_count] = zone;
+    room_config_set_name(target->zone_names[target->zone_count], name);
+    ++target->zone_count;
+    return true;
+}
+
+bool room_config_remove_zone(RoomTarget* target, uint32_t zone) {
+    const int index = room_config_find_zone(target, zone);
+    if(index < 0) {
+        return false;
+    }
+    for(size_t i = (size_t)index; i + 1 < target->zone_count; ++i) {
+        target->zones[i] = target->zones[i + 1];
+        memcpy(target->zone_names[i], target->zone_names[i + 1], ROOM_CONFIG_NAME_SIZE);
+    }
+    --target->zone_count;
+    return true;
+}
+
+int room_config_find_hue(const RoomTarget* target, const char* id) {
+    furi_check(target);
+    furi_check(id);
+    for(size_t i = 0; i < target->hue_count; ++i) {
+        if(strcmp(target->hue[i], id) == 0) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+bool room_config_add_hue(RoomTarget* target, const char* id, const char* name) {
+    if(room_config_find_hue(target, id) >= 0) {
+        return true;
+    }
+    if(target->hue_count >= ROOM_CONFIG_HUE_MAX) {
+        return false;
+    }
+    strlcpy(target->hue[target->hue_count], id, ROOM_CONFIG_HUE_ID_SIZE);
+    room_config_set_name(target->hue_names[target->hue_count], name);
+    ++target->hue_count;
+    return true;
+}
+
+bool room_config_remove_hue(RoomTarget* target, const char* id) {
+    const int index = room_config_find_hue(target, id);
+    if(index < 0) {
+        return false;
+    }
+    for(size_t i = (size_t)index; i + 1 < target->hue_count; ++i) {
+        memcpy(target->hue[i], target->hue[i + 1], ROOM_CONFIG_HUE_ID_SIZE);
+        memcpy(target->hue_names[i], target->hue_names[i + 1], ROOM_CONFIG_NAME_SIZE);
+    }
+    --target->hue_count;
+    return true;
+}

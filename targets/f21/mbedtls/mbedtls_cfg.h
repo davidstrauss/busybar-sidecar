@@ -49,7 +49,8 @@
 
 #define MBEDTLS_ECP_NIST_OPTIM
 
-// #define MBEDTLS_GENPRIME
+// Lutron pairing: an RSA client key made on the device
+#define MBEDTLS_GENPRIME
 #define MBEDTLS_PKCS1_V15
 #define MBEDTLS_PKCS1_V21
 
@@ -63,7 +64,7 @@
 #define MBEDTLS_PK_C
 
 #define MBEDTLS_ASN1_PARSE_C
-// #define MBEDTLS_ASN1_WRITE_C
+#define MBEDTLS_ASN1_WRITE_C
 
 #define MBEDTLS_PSA_CRYPTO_C
 
@@ -130,8 +131,12 @@
 #define MBEDTLS_X509_CHECK_EXTENDED_KEY_USAGE
 #define MBEDTLS_X509_CHECK_KEY_USAGE
 //Full PK support
-// #define MBEDTLS_PK_WRITE_C
+#define MBEDTLS_PK_WRITE_C
 #define MBEDTLS_PK_PARSE_C
+// Lutron pairing: the key and certificate request are sent as PEM
+#define MBEDTLS_PEM_WRITE_C
+#define MBEDTLS_X509_CREATE_C
+#define MBEDTLS_X509_CSR_WRITE_C
 //Additional verification options
 #define MBEDTLS_X509_CRL_PARSE_C        // For checking certificate revocation lists
 #define MBEDTLS_X509_CSR_PARSE_C        // For parsing certificate requests

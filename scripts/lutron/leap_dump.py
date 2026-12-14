@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Read-only dump of a Lutron LEAP processor (HomeWorks QSX, RadioRA 3, Caseta).
+
+Uses the client certificate from a previous pairing (for example
+`lap-pair <host>` from pylutron-caseta) and only sends ReadRequests: the
+server, the area tree, each area's zones, and each zone's definition and
+status. Nothing is changed on the processor.
+
+Usage:
+    leap_dump.py <host> <cert_dir> <output.json>
+
+<cert_dir> holds the pairing files: the client key (*.key), the client
+certificate (*.crt) and the processor's CA certificate (*-bridge.crt).
+"""
+
+import json
+import socket
+import ssl
+import sys
+from pathlib import Path
+
+LEAP_PORT = 8081
+TIMEOUT_S = 10
+
+
+def find_cert_files(cert_dir):
+    directory = Path(cert_dir)
+    ca = next(directory.glob("*-bridge.crt"), None)
+    key = next(directory.glob("*.key"), None)
+    cert = next(
+        (path for path in directory.glob("*.crt") if not path.name.endswith("-bridge.crt")),
+        None,
+    )
+    if not (ca and key and cert):
+        sys.exit(f"Expected *.key, *.crt and *-bridge.crt in {directory}")
+    return ca, cert, key
+
+
+class Leap:
+    def __init__(self, host, ca, cert, key):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.load_verify_locations(cafile=str(ca))
+        context.load_cert_chain(certfile=str(cert), keyfile=str(key))
+        # The processor's certificate names its serial number, not its address.
+        context.check_hostname = False
+        raw = socket.create_connection((host, LEAP_PORT), timeout=TIMEOUT_S)
+        self.sock = context.wrap_socket(raw)
+        self.buffer = b""
+        self.tag = 0
+
+    def _read_message(self):
+        while b"\n" not in self.buffer:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("Connection closed by the processor")
+            self.buffer += chunk
+        line, self.buffer = self.buffer.split(b"\n", 1)
+        return json.loads(line.decode("utf-8")) if line.strip() else None
+
+    def read(self, url):
+        self.tag += 1
+        tag = f"dump-{self.tag}"
+        request = {
+            "CommuniqueType": "ReadRequest",
+            "Header": {"Url": url, "ClientTag": tag},
+        }
+        self.sock.sendall(json.dumps(request).encode("utf-8") + b"\r\n")
+        while True:
+            message = self._read_message()
+            if message and message.get("Header", {}).get("ClientTag") == tag:
+                return message
+
+
+def href_id(href):
+    return href.rstrip("/").rsplit("/", 1)[-1]
+
+
+def main():
+    if len(sys.argv) != 4:
+        sys.exit(__doc__)
+    host, cert_dir, output = sys.argv[1:]
+    leap = Leap(host, *find_cert_files(cert_dir))
+
+    dump = {"server": leap.read("/server"), "areas": leap.read("/area"), "zones": {}}
+
+    areas = dump["areas"].get("Body", {}).get("Areas", [])
+    for area in areas:
+        area_id = href_id(area["href"])
+        zones = leap.read(f"/area/{area_id}/associatedzone")
+        dump["zones"][area_id] = zones
+        for zone in zones.get("Body", {}).get("Zones", []):
+            zone_id = href_id(zone["href"])
+            zone["_definition"] = leap.read(f"/zone/{zone_id}")
+            zone["_status"] = leap.read(f"/zone/{zone_id}/status")
+
+    Path(output).write_text(json.dumps(dump, indent=2) + "\n", encoding="utf-8")
+
+    zone_count = sum(
+        len(z.get("Body", {}).get("Zones", [])) for z in dump["zones"].values()
+    )
+    print(f"{len(areas)} areas, {zone_count} zones written to {output}")
+
+
+if __name__ == "__main__":
+    main()

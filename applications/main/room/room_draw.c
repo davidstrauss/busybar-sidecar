@@ -2,16 +2,18 @@
 
 #include <string.h>
 
-#define ROOM_DRAW_ICON_SIZE (9)
+#define ROOM_DRAW_ICON_W    (9)
+#define ROOM_DRAW_ICON_H    (7)
 #define ROOM_DRAW_FULL      (255U)
 #define ROOM_DRAW_LEVEL_MAX (100U)
 
-// Front layout: a row of 9x9 symbols in 10-pixel slots, a 1-pixel mark under
+// Front layout: a row of 9x7 symbols in 10-pixel slots, a 2-pixel mark under
 // the selected one, and a 4-pixel bar across the bottom.
 #define FRONT_SLOT      (10)
 #define FRONT_GROUP_GAP (4) // extra space between the shades and the lights
-#define FRONT_ICON_Y    (0)
-#define FRONT_MARK_Y    (10)
+#define FRONT_ICON_Y    (1)
+#define FRONT_MARK_Y    (9)
+#define FRONT_MARK_H    (2)
 #define FRONT_BAR_X     (1)
 #define FRONT_BAR_W     (70)
 #define FRONT_BAR_Y     (12)
@@ -24,7 +26,7 @@
 #define BACK_SLOT      (22)
 #define BACK_GROUP_GAP (8) // extra space between the shades and the lights
 #define BACK_ICON_Y    (4)
-#define BACK_MARK_Y    (27) // a colour light's two-part mark, under the frame
+#define BACK_MARK_Y    (24) // a colour light's two-part mark, under the frame
 #define BACK_BAR_X     (6)
 #define BACK_BAR_W     (148)
 #define BACK_BAR_Y     (32)
@@ -32,10 +34,15 @@
 #define BACK_ROW_Y     (50)
 #define BACK_LABELS_Y  (60)
 
-// Brightness of what is not selected, out of 255: readable while choosing, a
-// faint outline for context while adjusting.
+// Brightness of what is not selected, out of 255: readable while choosing,
+// nearly gone while adjusting, so the one being set stands alone.
 #define DIM_SELECT (110U)
-#define DIM_ADJUST (52U)
+#define DIM_ADJUST (22U)
+
+// Peak brightness of the bar, out of 255: a preview while choosing, full
+// while adjusting.
+#define BAR_SELECT (90U)
+#define BAR_ADJUST (255U)
 
 #define DEFAULT_KELVIN (2700U)
 
@@ -60,17 +67,15 @@ typedef enum {
     MaskFill, // a shade's blind
 } Mask;
 
-typedef Mask IconMask[ROOM_DRAW_ICON_SIZE][ROOM_DRAW_ICON_SIZE];
+typedef Mask IconMask[ROOM_DRAW_ICON_H][ROOM_DRAW_ICON_W];
 
 // clang-format off
-static const char* const room_draw_icon_art[RoomIconCount][ROOM_DRAW_ICON_SIZE] = {
+static const char* const room_draw_icon_art[RoomIconCount][ROOM_DRAW_ICON_H] = {
     [RoomIconBed] = {
-        ".........",
         "#........",
         "#........",
         "#.##.....",
         "#.#######",
-        "#########",
         "#########",
         "#.......#",
         "#.......#",
@@ -80,19 +85,15 @@ static const char* const room_draw_icon_art[RoomIconCount][ROOM_DRAW_ICON_SIZE] 
         "..#..#...",
         ".....#...",
         "....#....",
-        "....#....",
         "...#.#...",
-        "..#...#..",
-        ".#.....#.",
+        ".##...##.",
         "#########",
     },
     [RoomIconDoor] = {
         ".#######.",
         ".#.....#.",
         ".#.....#.",
-        ".#.....#.",
         ".#...#.#.",
-        ".#.....#.",
         ".#.....#.",
         ".#.....#.",
         "#########",
@@ -101,9 +102,7 @@ static const char* const room_draw_icon_art[RoomIconCount][ROOM_DRAW_ICON_SIZE] 
         ".##......",
         "#........",
         "#........",
-        "#........",
         "#########",
-        "#.......#",
         "#.......#",
         ".#######.",
         "..#...#..",
@@ -111,9 +110,7 @@ static const char* const room_draw_icon_art[RoomIconCount][ROOM_DRAW_ICON_SIZE] 
     [RoomIconLamp] = {
         "...###...",
         "..#...#..",
-        ".#.....#.",
-        ".#.....#.",
-        ".#.....#.",
+        "..#...#..",
         "..#...#..",
         "...###...",
         "...###...",
@@ -257,16 +254,17 @@ static bool room_draw_icon_is_shade(RoomIcon icon) {
 // and the sill are the frame. Every shade looks the same; the selection mark
 // says which ones are in use.
 static void room_draw_mask_shade(uint8_t level, IconMask mask) {
-    const int last = ROOM_DRAW_ICON_SIZE - 1;
-    const int pane_rows = last - 1; // between the roller and the sill
+    const int bottom = ROOM_DRAW_ICON_H - 1;
+    const int right = ROOM_DRAW_ICON_W - 1;
+    const int pane_rows = bottom - 1; // between the roller and the sill
     const int blind_rows =
         (int)(((ROOM_DRAW_LEVEL_MAX - level) * (uint32_t)pane_rows + ROOM_DRAW_LEVEL_MAX / 2) /
               ROOM_DRAW_LEVEL_MAX);
 
-    for(int y = 0; y <= last; ++y) {
-        for(int x = 0; x <= last; ++x) {
+    for(int y = 0; y <= bottom; ++y) {
+        for(int x = 0; x <= right; ++x) {
             const bool is_roller = (y == 0);
-            const bool is_frame = !is_roller && ((y == last) || (x == 0) || (x == last));
+            const bool is_frame = !is_roller && ((y == bottom) || (x == 0) || (x == right));
             const bool is_blind = is_roller || ((y >= 1) && (y < 1 + blind_rows));
             mask[y][x] = is_frame ? MaskLine : is_blind ? MaskFill : MaskNone;
         }
@@ -277,8 +275,8 @@ static void room_draw_mask_icon(RoomIcon icon, uint8_t level, IconMask mask) {
     if(room_draw_icon_is_shade(icon)) {
         room_draw_mask_shade(level, mask);
     } else {
-        for(int y = 0; y < ROOM_DRAW_ICON_SIZE; ++y) {
-            for(int x = 0; x < ROOM_DRAW_ICON_SIZE; ++x) {
+        for(int y = 0; y < ROOM_DRAW_ICON_H; ++y) {
+            for(int x = 0; x < ROOM_DRAW_ICON_W; ++x) {
                 const char* const* art = room_draw_icon_art[icon];
                 mask[y][x] = ((art[0] != NULL) && (art[y][x] == '#')) ? MaskLine : MaskNone;
             }
@@ -484,29 +482,24 @@ static int room_draw_strip_left(const RoomConfig* config, int slot_width, int ga
 // and a colour half in red, green and blue. The selected half is lit.
 static void front_draw_split_mark(const RoomDrawScene* scene, uint8_t* pixels, int x0) {
     const bool is_adjusting = (scene->mode == RoomDrawModeAdjust);
-    const uint32_t on = is_adjusting ? ROOM_DRAW_FULL : (ROOM_DRAW_FULL * 4U / 5U);
-    const uint32_t off = is_adjusting ? (ROOM_DRAW_FULL / 6U) : (ROOM_DRAW_FULL / 3U);
+    const uint32_t on = is_adjusting ? ROOM_DRAW_FULL : (ROOM_DRAW_FULL / 2U);
+    const uint32_t off = is_adjusting ? (ROOM_DRAW_FULL / 8U) : (ROOM_DRAW_FULL / 5U);
     const uint32_t level_brightness = scene->is_color_part ? off : on;
     const uint32_t color_brightness = scene->is_color_part ? on : off;
 
     const Rgb light = room_draw_color(&scene->color);
-    for(int x = 0; x < MARK_LEVEL_W; ++x) {
-        const uint32_t ramp = room_draw_lerp(
-            ROOM_DRAW_FULL / 6U, ROOM_DRAW_FULL, (uint32_t)x, (uint32_t)(MARK_LEVEL_W - 1));
-        front_put(
-            pixels,
-            x0 + x,
-            FRONT_MARK_Y,
-            room_draw_dim(room_draw_dim(light, ramp), level_brightness));
-    }
-
     static const Rgb rgb[] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}};
-    for(size_t i = 0; i < COUNT_OF(rgb); ++i) {
-        front_put(
-            pixels,
-            x0 + MARK_COLOR_X + (int)i,
-            FRONT_MARK_Y,
-            room_draw_dim(rgb[i], color_brightness));
+    for(int y = FRONT_MARK_Y; y < FRONT_MARK_Y + FRONT_MARK_H; ++y) {
+        for(int x = 0; x < MARK_LEVEL_W; ++x) {
+            const uint32_t ramp = room_draw_lerp(
+                ROOM_DRAW_FULL / 6U, ROOM_DRAW_FULL, (uint32_t)x, (uint32_t)(MARK_LEVEL_W - 1));
+            front_put(
+                pixels, x0 + x, y, room_draw_dim(room_draw_dim(light, ramp), level_brightness));
+        }
+        for(size_t i = 0; i < COUNT_OF(rgb); ++i) {
+            front_put(
+                pixels, x0 + MARK_COLOR_X + (int)i, y, room_draw_dim(rgb[i], color_brightness));
+        }
     }
 }
 
@@ -533,9 +526,9 @@ static void front_draw_icons(const RoomDrawScene* scene, uint8_t* pixels) {
         IconMask mask;
         room_draw_mask_icon(config->targets[i].icon, level, mask);
         const int x0 = left + room_draw_slot_x(config, slot, FRONT_SLOT, FRONT_GROUP_GAP) +
-                       (FRONT_SLOT - ROOM_DRAW_ICON_SIZE + 1) / 2;
-        for(int y = 0; y < ROOM_DRAW_ICON_SIZE; ++y) {
-            for(int x = 0; x < ROOM_DRAW_ICON_SIZE; ++x) {
+                       (FRONT_SLOT - ROOM_DRAW_ICON_W + 1) / 2;
+        for(int y = 0; y < ROOM_DRAW_ICON_H; ++y) {
+            for(int x = 0; x < ROOM_DRAW_ICON_W; ++x) {
                 if(mask[y][x] != MaskNone) {
                     front_put(
                         pixels, x0 + x, FRONT_ICON_Y + y, (mask[y][x] == MaskFill) ? fill : line);
@@ -552,8 +545,9 @@ static void front_draw_icons(const RoomDrawScene* scene, uint8_t* pixels) {
             scene,
             pixels,
             left + room_draw_slot_x(config, first, FRONT_SLOT, FRONT_GROUP_GAP) +
-                (FRONT_SLOT - ROOM_DRAW_ICON_SIZE + 1) / 2);
+                (FRONT_SLOT - ROOM_DRAW_ICON_W + 1) / 2);
     } else if(room_draw_marked_span(scene, &first, &last)) {
+        // Choosing: a quiet mark. Adjusting: the full colour of what is set.
         const size_t selected = scene->selected;
         Rgb line;
         Rgb fill;
@@ -561,13 +555,15 @@ static void front_draw_icons(const RoomDrawScene* scene, uint8_t* pixels) {
             scene, selected, room_draw_target_level(scene, selected), &line, &fill);
         const Rgb mark =
             (scene->mode == RoomDrawModeAdjust) ? fill : room_draw_dim(line, ROOM_DRAW_FULL / 2);
-        const int offset = (FRONT_SLOT - ROOM_DRAW_ICON_SIZE + 1) / 2;
+        const int offset = (FRONT_SLOT - ROOM_DRAW_ICON_W + 1) / 2;
         const int x_start =
             left + room_draw_slot_x(config, first, FRONT_SLOT, FRONT_GROUP_GAP) + offset + 1;
         const int x_end = left + room_draw_slot_x(config, last, FRONT_SLOT, FRONT_GROUP_GAP) +
-                          offset + ROOM_DRAW_ICON_SIZE - 1;
-        for(int x = x_start; x < x_end; ++x) {
-            front_put(pixels, x, FRONT_MARK_Y, mark);
+                          offset + ROOM_DRAW_ICON_W - 1;
+        for(int y = FRONT_MARK_Y; y < FRONT_MARK_Y + FRONT_MARK_H; ++y) {
+            for(int x = x_start; x < x_end; ++x) {
+                front_put(pixels, x, y, mark);
+            }
         }
     }
 }
@@ -602,7 +598,8 @@ static void front_draw_color_scale(const RoomDrawScene* scene, uint8_t* pixels) 
     const bool is_adjusting = (scene->mode == RoomDrawModeAdjust);
     const uint32_t span = FRONT_BAR_W - 1;
     const int at = (int)room_draw_color_position(scene, span);
-    const uint32_t faint = is_adjusting ? (ROOM_DRAW_FULL * 2U / 5U) : (ROOM_DRAW_FULL / 4U);
+    const uint32_t faint = is_adjusting ? (ROOM_DRAW_FULL * 2U / 5U) : (ROOM_DRAW_FULL / 8U);
+    const uint32_t here = is_adjusting ? ROOM_DRAW_FULL : BAR_SELECT;
 
     for(int x = 0; x < FRONT_BAR_W; ++x) {
         const Rgb color = room_draw_scale_color(scene, (uint32_t)x, span);
@@ -612,7 +609,7 @@ static void front_draw_color_scale(const RoomDrawScene* scene, uint8_t* pixels) 
                 pixels,
                 FRONT_BAR_X + x,
                 FRONT_BAR_Y + y,
-                is_here ? color : room_draw_dim(color, faint));
+                room_draw_dim(color, is_here ? here : faint));
         }
     }
 }
@@ -677,7 +674,7 @@ static void front_draw_bar(const RoomDrawScene* scene, uint8_t* pixels) {
     int bar_x = FRONT_BAR_X;
     int bar_w = FRONT_BAR_W;
     if(room_draw_is_shade_selected(scene)) {
-        const uint32_t end_brightness = is_adjusting ? ROOM_DRAW_FULL : (ROOM_DRAW_FULL * 3U / 4U);
+        const uint32_t end_brightness = is_adjusting ? ROOM_DRAW_FULL : (ROOM_DRAW_FULL / 2U);
         bar_x += FRONT_END_SIZE + 1;
         bar_w -= 2 * (FRONT_END_SIZE + 1);
         for(int x = 0; x < FRONT_END_SIZE + 1; ++x) {
@@ -695,7 +692,7 @@ static void front_draw_bar(const RoomDrawScene* scene, uint8_t* pixels) {
     // Brighter towards the end of the fill, which is where the knob acts.
     const int width =
         (level == 0) ? 0 : MAX(1, (int)((level * (uint32_t)bar_w + 50U) / ROOM_DRAW_LEVEL_MAX));
-    const uint32_t peak = is_adjusting ? ROOM_DRAW_FULL : (ROOM_DRAW_FULL * 3U / 4U);
+    const uint32_t peak = is_adjusting ? BAR_ADJUST : BAR_SELECT;
     for(int x = 0; x < width; ++x) {
         const uint32_t brightness =
             room_draw_lerp(peak / 3U, peak, (uint32_t)x, (uint32_t)MAX(width - 1, 1));
@@ -816,7 +813,8 @@ static void back_draw_split_mark(const RoomDrawScene* scene, uint8_t* pixels, in
 static void back_draw_icons(const RoomDrawScene* scene, uint8_t* pixels) {
     const RoomConfig* config = scene->config;
     const int left = room_draw_strip_left(config, BACK_SLOT, BACK_GROUP_GAP, ROOM_DRAW_BACK_W);
-    const int icon_size = ROOM_DRAW_ICON_SIZE * BACK_SCALE;
+    const int icon_w = ROOM_DRAW_ICON_W * BACK_SCALE;
+    const int icon_h = ROOM_DRAW_ICON_H * BACK_SCALE;
     const bool is_idle = (scene->mode == RoomDrawModeIdle);
 
     for(size_t i = 0; i < config->target_count; ++i) {
@@ -851,9 +849,9 @@ static void back_draw_icons(const RoomDrawScene* scene, uint8_t* pixels) {
         IconMask mask;
         room_draw_mask_icon(config->targets[i].icon, level, mask);
         const int x0 = left + room_draw_slot_x(config, slot, BACK_SLOT, BACK_GROUP_GAP) +
-                       (BACK_SLOT - icon_size) / 2;
-        for(int y = 0; y < ROOM_DRAW_ICON_SIZE; ++y) {
-            for(int x = 0; x < ROOM_DRAW_ICON_SIZE; ++x) {
+                       (BACK_SLOT - icon_w) / 2;
+        for(int y = 0; y < ROOM_DRAW_ICON_H; ++y) {
+            for(int x = 0; x < ROOM_DRAW_ICON_W; ++x) {
                 if(mask[y][x] != MaskNone) {
                     back_fill(
                         pixels,
@@ -875,16 +873,20 @@ static void back_draw_icons(const RoomDrawScene* scene, uint8_t* pixels) {
             scene,
             pixels,
             left + room_draw_slot_x(config, first, BACK_SLOT, BACK_GROUP_GAP) +
-                (BACK_SLOT - icon_size) / 2);
+                (BACK_SLOT - icon_w) / 2);
     }
     if(!is_idle && room_draw_marked_span(scene, &first, &last)) {
-        const uint8_t frame = (scene->mode == RoomDrawModeAdjust) ? 255 : 120;
+        const bool is_adjusting = (scene->mode == RoomDrawModeAdjust);
+        const uint8_t frame = is_adjusting ? 255 : 120;
         const int x0 = left + room_draw_slot_x(config, first, BACK_SLOT, BACK_GROUP_GAP) +
-                       (BACK_SLOT - icon_size) / 2;
+                       (BACK_SLOT - icon_w) / 2;
         const int width = room_draw_slot_x(config, last, BACK_SLOT, BACK_GROUP_GAP) -
-                          room_draw_slot_x(config, first, BACK_SLOT, BACK_GROUP_GAP) + icon_size +
-                          6;
-        back_frame(pixels, x0 - 3, BACK_ICON_Y - 3, width, icon_size + 6, frame);
+                          room_draw_slot_x(config, first, BACK_SLOT, BACK_GROUP_GAP) + icon_w + 6;
+        back_frame(pixels, x0 - 3, BACK_ICON_Y - 3, width, icon_h + 6, frame);
+        if(is_adjusting) {
+            // A second frame: this one is being set, not just chosen.
+            back_frame(pixels, x0 - 2, BACK_ICON_Y - 2, width - 2, icon_h + 4, frame);
+        }
     }
 }
 
@@ -892,9 +894,9 @@ static void back_draw_icons(const RoomDrawScene* scene, uint8_t* pixels) {
 static void back_draw_shade_end(uint8_t* pixels, int x0, bool is_open, bool is_adjusting) {
     IconMask mask;
     room_draw_mask_shade(is_open ? ROOM_DRAW_LEVEL_MAX : 0, mask);
-    const int y0 = BACK_BAR_Y + (BACK_BAR_H - ROOM_DRAW_ICON_SIZE) / 2;
-    for(int y = 0; y < ROOM_DRAW_ICON_SIZE; ++y) {
-        for(int x = 0; x < ROOM_DRAW_ICON_SIZE; ++x) {
+    const int y0 = BACK_BAR_Y + (BACK_BAR_H - ROOM_DRAW_ICON_H) / 2;
+    for(int y = 0; y < ROOM_DRAW_ICON_H; ++y) {
+        for(int x = 0; x < ROOM_DRAW_ICON_W; ++x) {
             if(mask[y][x] != MaskNone) {
                 const uint8_t value = (mask[y][x] == MaskFill) ? (is_adjusting ? 150 : 110) :
                                                                  (is_adjusting ? 255 : 190);
@@ -912,7 +914,7 @@ static void back_draw_bar(const RoomDrawScene* scene, uint8_t* pixels) {
     // the shade symbol for each at its ends.
     const bool has_ends = room_draw_is_shade_selected(scene) &&
                           (scene->state->link == RoomLinkOnline) && target->is_known;
-    const int end_w = has_ends ? (ROOM_DRAW_ICON_SIZE + 4) : 0;
+    const int end_w = has_ends ? (ROOM_DRAW_ICON_W + 4) : 0;
     const int bar_x = BACK_BAR_X - (has_ends ? 2 : 0) + end_w;
     const int bar_w = BACK_BAR_W + (has_ends ? 4 : 0) - 2 * end_w;
     const int inner_x = bar_x + 2;
@@ -924,7 +926,7 @@ static void back_draw_bar(const RoomDrawScene* scene, uint8_t* pixels) {
     if(has_ends) {
         back_draw_shade_end(pixels, BACK_BAR_X - 2, false, is_adjusting);
         back_draw_shade_end(
-            pixels, BACK_BAR_X + BACK_BAR_W + 2 - ROOM_DRAW_ICON_SIZE, true, is_adjusting);
+            pixels, BACK_BAR_X + BACK_BAR_W + 2 - ROOM_DRAW_ICON_W, true, is_adjusting);
     }
 
     if(scene->state->link == RoomLinkConnecting) {

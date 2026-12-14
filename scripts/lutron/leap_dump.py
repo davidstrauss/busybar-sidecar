@@ -4,7 +4,8 @@
 Uses the client certificate from a previous pairing (for example
 `lap-pair <host>` from pylutron-caseta) and only sends ReadRequests: the
 server, the area tree, each area's zones, each zone's definition and status,
-each area's scenes and keypad buttons, and the virtual buttons. Nothing is
+each area's scenes and keypad buttons, the virtual buttons, and what each
+button does (its programming, presets and their assignments). Nothing is
 changed on the processor.
 
 Usage:
@@ -76,6 +77,59 @@ def href_id(href):
     return href.rstrip("/").rsplit("/", 1)[-1]
 
 
+def hrefs_in(item):
+    """Every href in a JSON value, depth first."""
+    if isinstance(item, dict):
+        if isinstance(item.get("href"), str):
+            yield item["href"]
+        for value in item.values():
+            yield from hrefs_in(value)
+    elif isinstance(item, list):
+        for value in item:
+            yield from hrefs_in(value)
+
+
+# What a button's programming refers to that is worth reading: its presets and
+# what each preset sets. Everything else (zones, areas, devices) is already
+# in the dump or would crawl the whole system.
+PROGRAMMING_KINDS = ("programmingmodel", "preset", "assignment")
+
+# Lists a preset may have; a processor without one answers with an error.
+PRESET_LISTS = (
+    "presetassignment",
+    "dimmedlevelassignment",
+    "shadelevelassignment",
+    "spectrumtuninglevelassignment",
+    "whitetuninglevelassignment",
+)
+
+PROGRAMMING_READS_MAX = 3000
+
+
+def read_programming(leap, buttons):
+    """What each button does: its programming model, presets and assignments."""
+    seen = {}
+    pending = [
+        b["ProgrammingModel"]["href"]
+        for b in buttons
+        if (b.get("ProgrammingModel") or {}).get("href")
+    ]
+    while pending and len(seen) < PROGRAMMING_READS_MAX:
+        url = pending.pop(0)
+        if url in seen:
+            continue
+        response = leap.read(url)
+        seen[url] = response
+        parts = url.strip("/").split("/")
+        if len(parts) == 2 and parts[0] == "preset":
+            pending.extend(f"{url}/{name}" for name in PRESET_LISTS)
+        for href in hrefs_in(response.get("Body")):
+            kind = href.strip("/").split("/")[0]
+            if href not in seen and any(k in kind for k in PROGRAMMING_KINDS):
+                pending.append(href)
+    return seen
+
+
 def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
@@ -112,12 +166,27 @@ def main():
                 if device:
                     ganged["_buttons"] = leap.read(f"{device}/buttongroup/expanded")
 
+    buttons = [
+        button
+        for stations in dump["keypads"].values()
+        for station in (stations.get("Body") or {}).get("ControlStations", [])
+        for ganged in station.get("AssociatedGangedDevices") or []
+        for group in ((ganged.get("_buttons") or {}).get("Body") or {}).get(
+            "ButtonGroupsExpanded", []
+        )
+        for button in group.get("Buttons", [])
+    ]
+    dump["programming"] = read_programming(leap, buttons)
+
     Path(output).write_text(json.dumps(dump, indent=2) + "\n", encoding="utf-8")
 
     zone_count = sum(
         len(z.get("Body", {}).get("Zones", [])) for z in dump["zones"].values()
     )
-    print(f"{len(areas)} areas, {zone_count} zones written to {output}")
+    print(
+        f"{len(areas)} areas, {zone_count} zones, {len(buttons)} buttons "
+        f"({len(dump['programming'])} programming reads) written to {output}"
+    )
 
 
 if __name__ == "__main__":

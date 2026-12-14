@@ -24,10 +24,11 @@ This branch, `sidecar`, is the stock firmware plus local smart home control and 
 - The front display fades out after a while without input: by default after 30 s in a dark room.
 - `scripts/room_preview` renders the screens to PNG on a computer, without flashing.
 
-**Room devices.** What each symbol controls is kept in `apps_data/room/room.json` on the SD card, and can be edited in two places:
+**Room devices.** What each symbol controls is kept in `apps_data/room/room.json` on the SD card, and can be edited in three places:
 
 - On the bar: Settings > Smart home > Room devices. Choose a symbol to see its devices with where each one is, add Lutron and Hue devices by browsing the processor's areas or the bridge's rooms, or remove one. The last row shows the address of the web editor.
-- In a browser: `http://<bar address>/room/`. Every symbol and its devices on one page, with a searchable list of everything the processor and bridge offer, grouped by room. It also sets the white light steps, the idle time and when the front display fades. It uses `GET`/`PUT /api/room` and `/api/room/catalog`, under the web API's usual access rules.
+- In the bar's settings web page (`http://<bar address>/`, signed in as usual): Settings > Smart home > Room devices. Each symbol with its devices, a searchable picker of everything the processor and bridge offer, grouped by room, and the room screen's white light steps, idle time and front display. Changes save as you make them.
+- In a standalone page: `http://<bar address>/room/`, which asks for an API key when the web API is not open. Every symbol and its devices on one page, with a searchable list of everything the processor and bridge offer, grouped by room. It also sets the white light steps, the idle time and when the front display fades. It uses `GET`/`PUT /api/room` and `/api/room/catalog`, under the web API's usual access rules.
 
 The room screen reads the file when it opens.
 

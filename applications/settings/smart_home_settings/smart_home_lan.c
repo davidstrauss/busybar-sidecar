@@ -48,6 +48,8 @@ static const SmartHomeLanKindInfo smart_home_lan_kinds[SmartHomeLanKindCount] = 
             .service = "_lutron",
             .button_text = "Press the processor's pairing button",
             .button_time_text = "Within 3 minutes",
+            // Processors advertise a name that means nothing to people.
+            .found_name = "Lutron processor",
         },
     [SmartHomeLanKindHue] =
         {
@@ -86,6 +88,12 @@ static void smart_home_lan_run_scan(SmartHomeLan* instance) {
 
     const WiimScanStatus status =
         wiim_scan(&instance->found, smart_home_lan_should_stop_callback, instance);
+
+    const char* found_name = smart_home_lan_kinds[instance->kind].found_name;
+    for(size_t i = 0; (found_name != NULL) && (i < instance->found.count); ++i) {
+        strlcpy(
+            instance->found.players[i].name, found_name, sizeof(instance->found.players[i].name));
+    }
 
     static const char* const texts[] = {
         [WiimScanStatusOk] = "",

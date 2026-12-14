@@ -36,10 +36,12 @@ static void smart_home_scene_lan_connect_show(
     const SmartHomeLanStep step = is_initial ? SmartHomeLanStepWorking :
                                                smart_home_lan_get_step(app->lan, message, &is_ok);
 
-    const char* front_text = "Connecting";
+    // Pairing starts as soon as the device is found: say it was found.
+    const char* front_text = "Found it";
     const char* const* icons = busy_icons;
-    const char* auxiliary_text = furi_string_get_cstr(message);
-    furi_string_set_str(back_text, name);
+    const char* auxiliary_text = furi_string_empty(message) ? "Starting to pair" :
+                                                              furi_string_get_cstr(message);
+    furi_string_printf(back_text, "Found %s", name);
 
     if(step == SmartHomeLanStepSlow) {
         front_text = "Preparing";

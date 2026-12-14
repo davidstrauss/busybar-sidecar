@@ -3,7 +3,8 @@
 #include <gui/modules/status_view.h>
 #include <gui/modules/submenu.h>
 
-// Searches the network, then lists what answered; choosing one pairs with it.
+// Searches the network. One device found is paired with at once; several are
+// listed, and choosing one pairs with it.
 
 typedef enum {
     SceneLanScanEventChosen = AppEventSceneEventsStart,
@@ -148,6 +149,9 @@ static void
                 "None found",
                 furi_string_get_cstr(message),
                 "Is it on the same network?");
+        } else if(found->count == 1) {
+            smart_home_lan_choose(app->lan, 0);
+            scene_manager_next_scene(app->scene_manager, SceneIdLanConnect);
         } else {
             smart_home_scene_lan_scan_show_found(app, scene, found);
         }

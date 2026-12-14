@@ -45,6 +45,8 @@ typedef struct {
     const char* service; /**< DNS-SD service. */
     const char* button_text; /**< Request to press the pairing button, NULL if none. */
     const char* button_time_text; /**< How long the device waits for it. */
+    /** Name shown for each device found, or NULL to show the name it advertises. */
+    const char* found_name;
 } SmartHomeLanKindInfo;
 
 typedef struct SmartHomeLan SmartHomeLan;

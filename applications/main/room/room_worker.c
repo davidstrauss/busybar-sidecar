@@ -17,6 +17,7 @@
 #define ROOM_WORKER_READ_TIMEOUT_MS    (8000U)
 #define ROOM_WORKER_REFRESH_MS         (5000U)
 #define ROOM_WORKER_SHADE_RESET_MS     (90000U)
+#define ROOM_WORKER_SEND_MS            (300U) // at most one level, one colour per target this often
 #define ROOM_WORKER_URL_SIZE           (48)
 #define ROOM_WORKER_FLAG_STOP          (1U << 0)
 #define ROOM_WORKER_LEVEL_NONE         (-1)
@@ -53,6 +54,13 @@ typedef struct {
 
     bool has_pending_color;
     RoomColor pending_color;
+
+    // When a level or colour was last sent: turning the knob fast sends the
+    // first value at once, then the latest one at most every ROOM_WORKER_SEND_MS.
+    uint32_t level_sent_tick;
+    uint32_t color_sent_tick;
+    bool has_sent_level;
+    bool has_sent_color;
 
     RoomShadeStep shade_step;
     uint32_t last_press_tick;
@@ -429,7 +437,13 @@ static void room_worker_press_target(RoomWorker* instance, size_t target_index) 
     }
 }
 
-// Sends what the screen asked for since the last round.
+// Whether a level or colour may be sent now, given when the last one was.
+static bool room_worker_may_send(bool has_sent, uint32_t sent_tick) {
+    return !has_sent || (room_worker_ms_since(sent_tick) >= ROOM_WORKER_SEND_MS);
+}
+
+// Sends what the screen asked for since the last round. A level or colour
+// sent too recently stays pending, replaced by any newer one, until its turn.
 static bool room_worker_send_pending(RoomWorker* instance) {
     int16_t levels[ROOM_CONFIG_TARGETS_MAX];
     uint8_t presses[ROOM_CONFIG_TARGETS_MAX];
@@ -440,13 +454,28 @@ static bool room_worker_send_pending(RoomWorker* instance) {
 
     furi_mutex_acquire(instance->mutex, FuriWaitForever);
     for(size_t i = 0; i < target_count; ++i) {
-        levels[i] = instance->targets[i].pending_level;
-        presses[i] = instance->targets[i].pending_presses;
-        has_colors[i] = instance->targets[i].has_pending_color;
-        colors[i] = instance->targets[i].pending_color;
-        instance->targets[i].pending_level = ROOM_WORKER_LEVEL_NONE;
-        instance->targets[i].pending_presses = 0;
-        instance->targets[i].has_pending_color = false;
+        RoomWorkerTarget* target = &instance->targets[i];
+        levels[i] = ROOM_WORKER_LEVEL_NONE;
+        has_colors[i] = false;
+
+        if((target->pending_level != ROOM_WORKER_LEVEL_NONE) &&
+           room_worker_may_send(target->has_sent_level, target->level_sent_tick)) {
+            levels[i] = target->pending_level;
+            target->pending_level = ROOM_WORKER_LEVEL_NONE;
+            target->level_sent_tick = furi_get_tick();
+            target->has_sent_level = true;
+        }
+        if(target->has_pending_color &&
+           room_worker_may_send(target->has_sent_color, target->color_sent_tick)) {
+            has_colors[i] = true;
+            colors[i] = target->pending_color;
+            target->has_pending_color = false;
+            target->color_sent_tick = furi_get_tick();
+            target->has_sent_color = true;
+        }
+        presses[i] = target->pending_presses;
+        target->pending_presses = 0;
+
         has_work = has_work || (levels[i] != ROOM_WORKER_LEVEL_NONE) || (presses[i] > 0) ||
                    has_colors[i];
     }

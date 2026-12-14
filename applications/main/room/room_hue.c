@@ -18,6 +18,7 @@
 #define ROOM_HUE_REFRESH_MS      (15000U) // polling, when the event stream is unavailable
 #define ROOM_HUE_STREAM_MS       (10U * 60U * 1000U) // reopened, with a full read, this often
 #define ROOM_HUE_STREAM_RETRY_MS (60000U) // after the stream failed, poll this long
+#define ROOM_HUE_SEND_MS         (300U) // between rounds of commands, at the least
 #define ROOM_HUE_SETTLE_MS       (500U) // quiet after a command before the stream reopens
 #define ROOM_HUE_TIMEOUT_MS      (8000U)
 #define ROOM_HUE_RESPONSE_MAX    (16U * 1024U)
@@ -487,7 +488,9 @@ static void room_hue_session(RoomHue* instance) {
         const bool is_polling = instance->has_stream_failed &&
                                 ((int32_t)(instance->stream_retry_tick - furi_get_tick()) > 0);
 
-        if(room_hue_has_pending(instance)) {
+        // A knob turned fast sends its latest value at most every ROOM_HUE_SEND_MS.
+        if(room_hue_has_pending(instance) &&
+           (room_hue_ms_since(instance->last_send_tick) >= ROOM_HUE_SEND_MS)) {
             is_online = room_hue_send_pending(instance);
             instance->last_send_tick = furi_get_tick();
         } else if(room_hue_ms_since(instance->last_send_tick) < ROOM_HUE_SETTLE_MS) {

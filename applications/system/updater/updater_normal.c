@@ -5,6 +5,7 @@
 #include <time/time.h>
 
 #include <furi_hal_nvm.h>
+#include <version.h>
 #include <toolbox/path.h>
 #include <toolbox/tar/tar_archive.h>
 #include <toolbox/sha256_calc.h>
@@ -53,7 +54,14 @@ static void check_done_callback(bool is_success, UpdaterCheckerInfo* update_info
     UpdaterCheckState* check_state = furi_state_acquire(instance->check_state);
 
     if(is_success) {
-        if(furi_string_cmp_str(update_info->version, updater_get_active_version())) {
+        if(updater_is_custom_build()) {
+            FURI_LOG_I(
+                TAG,
+                "Custom build (%s), not offering %s",
+                version_get_gitbranch(version_get()),
+                furi_string_get_cstr(update_info->version));
+            check_state->result = UpdaterCheckResultNotAvailable;
+        } else if(furi_string_cmp_str(update_info->version, updater_get_active_version())) {
             furi_mutex_acquire(instance->check_info_mutex, FuriWaitForever);
             furi_string_set(instance->check_version, update_info->version);
             furi_string_set(instance->check_url, update_info->url);
@@ -94,6 +102,11 @@ static void autoupdate_timer_callback(void* context) {
 
     if(furi_hal_nvm_is_flag_set(FuriHalNvmFlagDebug)) {
         FURI_LOG_D(TAG, "Autoupdate: skipped, debug is enabled");
+        return;
+    }
+
+    if(updater_is_custom_build()) {
+        FURI_LOG_D(TAG, "Autoupdate: skipped, custom build");
         return;
     }
 

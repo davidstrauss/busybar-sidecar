@@ -14,6 +14,9 @@
 
 #define TAG "Updater"
 
+// The only branch whose untagged builds are published (development channel).
+#define UPDATER_PUBLISHED_BRANCH "dev"
+
 #if defined(SRV_SL_INFO)
 typedef struct {
     const char* key;
@@ -362,6 +365,18 @@ const char* updater_get_active_version(void) {
     }
 
     return version_get_githash(version);
+}
+
+bool updater_is_custom_build(void) {
+    const Version* version = version_get();
+    const char* version_str = version_get_version(version);
+
+    // Untagged builds are named r<commit count>; tagged ones carry the tag.
+    const bool is_tag_build = (strlen(version_str) > 0) && (version_str[0] != 'r');
+    const bool is_published_branch =
+        is_tag_build || (strcmp(version_get_gitbranch(version), UPDATER_PUBLISHED_BRANCH) == 0);
+
+    return !is_published_branch || version_get_dirty_flag(version);
 }
 
 void updater_get_settings(const Updater* instance, UpdaterSettings* settings) {

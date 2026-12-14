@@ -329,6 +329,18 @@ void updater_resume_autoupdates(Updater* instance);
  */
 const char* updater_get_active_version(void);
 
+/** Check whether the running firmware is a custom build
+ *
+ * Published firmware is built from a release tag or from the `dev` branch.
+ * Anything else (another branch, or uncommitted changes) is a custom build:
+ * update checks then report no update, so neither autoupdate nor the
+ * update dialogs move the device to a published release. Installing a
+ * bundle explicitly (upload, URL) still works.
+ *
+ * @return     true if the running firmware is a custom build
+ */
+bool updater_is_custom_build(void);
+
 /** Get the device's active firmware protection flags
  *
  * Computes a bitmask of active UpdateManifestSecurityFlag bits from the

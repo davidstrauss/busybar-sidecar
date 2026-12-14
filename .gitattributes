@@ -1,1 +1,4 @@
 *.pem eol=lf
+
+# Ignored paths that sync between the folder and Personal (taste-ide)
+/dist/sidecar/** taste-sync

@@ -19,6 +19,16 @@ typedef enum {
 
     SceneIdWrecked,
 
+    SceneIdLan,
+    SceneIdLanScan,
+    SceneIdLanConnect,
+
+    SceneIdRoom,
+    SceneIdRoomTarget,
+    SceneIdRoomDevices,
+    SceneIdRoomGroups,
+    SceneIdRoomItems,
+
     SceneIdsCount,
 } SceneId;
 

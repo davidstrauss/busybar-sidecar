@@ -1,0 +1,584 @@
+#include "smart_home_room.h"
+
+#include <cjson/cJSON.h>
+#include <lutron/lutron_leap.h>
+#include <lutron/lutron_pairing.h>
+#include <hue/hue_bridge.h>
+#include <hue/hue_clip.h>
+#include <storage/storage.h>
+
+#define TAG "SmartHomeRoom"
+
+// TLS handshakes and the Hue light list.
+#define SMART_HOME_ROOM_STACK_SIZE       (16U * 1024U)
+#define SMART_HOME_ROOM_CONNECT_MS       (20000U)
+#define SMART_HOME_ROOM_READ_MS          (10000U)
+#define SMART_HOME_ROOM_HUE_RESPONSE_MAX (64U * 1024U)
+#define SMART_HOME_ROOM_URL_SIZE         (48)
+#define SMART_HOME_ROOM_HUE_PATH_ROOM    "/clip/v2/resource/room"
+#define SMART_HOME_ROOM_HUE_PATH_ZONE    "/clip/v2/resource/zone"
+#define SMART_HOME_ROOM_HUE_CHILDREN_MAX (48U)
+#define SMART_HOME_ROOM_LUTRON_CERT_PATH EXT_PATH("apps_data/lutron/client.crt")
+#define SMART_HOME_ROOM_HUE_BRIDGE_PATH  EXT_PATH("apps_data/hue/bridge.json")
+
+typedef enum {
+    SmartHomeRoomJobGroups,
+    SmartHomeRoomJobItems,
+} SmartHomeRoomJob;
+
+struct SmartHomeRoom {
+    SmartHomeRoomCallback callback;
+    void* context;
+
+    RoomConfig config;
+    size_t target;
+    SmartHomeRoomSource source;
+    size_t group;
+
+    FuriThread* thread;
+    volatile bool should_stop;
+    SmartHomeRoomJob job;
+
+    SmartHomeRoomList groups;
+    SmartHomeRoomList items;
+};
+
+// Lists
+
+static void smart_home_room_list_init(SmartHomeRoomList* list, size_t capacity) {
+    list->entries = malloc(capacity * sizeof(SmartHomeRoomEntry));
+    list->capacity = capacity;
+    list->count = 0;
+}
+
+static void smart_home_room_list_start(SmartHomeRoomList* list) {
+    list->count = 0;
+    list->is_loading = true;
+    list->is_ok = false;
+    list->error[0] = '\0';
+}
+
+static SmartHomeRoomEntry* smart_home_room_list_add(SmartHomeRoomList* list) {
+    if(list->count >= list->capacity) {
+        return NULL;
+    }
+    SmartHomeRoomEntry* entry = &list->entries[list->count++];
+    memset(entry, 0, sizeof(SmartHomeRoomEntry));
+    return entry;
+}
+
+static void smart_home_room_list_finish(SmartHomeRoomList* list, const char* error) {
+    list->is_loading = false;
+    list->is_ok = (error == NULL);
+    strlcpy(list->error, (error != NULL) ? error : "", sizeof(list->error));
+}
+
+static const char* smart_home_room_get_string(const cJSON* object, const char* name) {
+    const cJSON* item = cJSON_GetObjectItemCaseSensitive(object, name);
+    return cJSON_IsString(item) ? item->valuestring : "";
+}
+
+static bool smart_home_room_should_stop_callback(void* context) {
+    SmartHomeRoom* instance = context;
+    return instance->should_stop;
+}
+
+// Lutron
+
+typedef struct {
+    LutronLeap* leap;
+    LutronPairing* pairing;
+    LutronLeapTls tls;
+} SmartHomeRoomLutron;
+
+static const char*
+    smart_home_room_lutron_open(SmartHomeRoom* instance, SmartHomeRoomLutron* lutron) {
+    lutron->leap = lutron_leap_alloc();
+    lutron->pairing = lutron_pairing_alloc();
+    lutron_leap_set_should_stop_callback(
+        lutron->leap, smart_home_room_should_stop_callback, instance);
+
+    if(!lutron_pairing_load(lutron->pairing)) {
+        return "No Lutron processor is paired";
+    }
+    lutron_pairing_get_tls(lutron->pairing, &lutron->tls);
+    if(!lutron_leap_open(
+           lutron->leap,
+           lutron->pairing->host,
+           LUTRON_LEAP_PORT,
+           &lutron->tls,
+           SMART_HOME_ROOM_CONNECT_MS)) {
+        FURI_LOG_W(TAG, "LEAP: %s", lutron_leap_get_error(lutron->leap));
+        return "Cannot reach the processor";
+    }
+    return NULL;
+}
+
+static void smart_home_room_lutron_close(SmartHomeRoomLutron* lutron) {
+    lutron_leap_free(lutron->leap);
+    lutron_pairing_free(lutron->pairing);
+}
+
+static cJSON* smart_home_room_lutron_read(SmartHomeRoomLutron* lutron, const char* url) {
+    cJSON* response =
+        lutron_leap_request(lutron->leap, "ReadRequest", url, NULL, SMART_HOME_ROOM_READ_MS);
+    if(lutron_leap_get_status(response) != LUTRON_LEAP_STATUS_OK) {
+        FURI_LOG_W(TAG, "%s: %s", url, lutron_leap_get_error(lutron->leap));
+        cJSON_Delete(response);
+        response = NULL;
+    }
+    return response;
+}
+
+// Areas that hold zones (the leaves), named with their parent area.
+static const char* smart_home_room_lutron_areas(SmartHomeRoom* instance) {
+    SmartHomeRoomLutron lutron;
+    const char* error = smart_home_room_lutron_open(instance, &lutron);
+
+    if(error == NULL) {
+        cJSON* response = smart_home_room_lutron_read(&lutron, "/area");
+        const cJSON* areas = lutron_leap_get_body_item(response, "Areas");
+        const cJSON* area = NULL;
+
+        if(response == NULL) {
+            error = "The processor did not list its areas";
+        }
+        cJSON_ArrayForEach(area, areas) {
+            if(!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(area, "IsLeaf"))) {
+                continue;
+            }
+            SmartHomeRoomEntry* entry = smart_home_room_list_add(&instance->groups);
+            if(entry == NULL) {
+                break;
+            }
+            entry->number = lutron_leap_get_href_id(area);
+            strlcpy(entry->name, smart_home_room_get_string(area, "Name"), sizeof(entry->name));
+
+            const uint32_t parent_id =
+                lutron_leap_get_href_id(cJSON_GetObjectItemCaseSensitive(area, "Parent"));
+            const cJSON* parent = NULL;
+            cJSON_ArrayForEach(parent, areas) {
+                if((parent_id != 0) && (lutron_leap_get_href_id(parent) == parent_id)) {
+                    strlcpy(
+                        entry->detail,
+                        smart_home_room_get_string(parent, "Name"),
+                        sizeof(entry->detail));
+                    break;
+                }
+            }
+        }
+        cJSON_Delete(response);
+    }
+
+    smart_home_room_lutron_close(&lutron);
+    return error;
+}
+
+static const char* smart_home_room_lutron_zones(SmartHomeRoom* instance) {
+    SmartHomeRoomLutron lutron;
+    const char* error = smart_home_room_lutron_open(instance, &lutron);
+
+    if(error == NULL) {
+        char url[SMART_HOME_ROOM_URL_SIZE];
+        snprintf(
+            url,
+            sizeof(url),
+            "/area/%lu/associatedzone",
+            instance->groups.entries[instance->group].number);
+
+        cJSON* response = smart_home_room_lutron_read(&lutron, url);
+        const cJSON* zone = NULL;
+        if(response == NULL) {
+            error = "The processor did not list the zones";
+        }
+        cJSON_ArrayForEach(zone, lutron_leap_get_body_item(response, "Zones")) {
+            SmartHomeRoomEntry* entry = smart_home_room_list_add(&instance->items);
+            if(entry == NULL) {
+                break;
+            }
+            entry->number = lutron_leap_get_href_id(zone);
+            strlcpy(entry->name, smart_home_room_get_string(zone, "Name"), sizeof(entry->name));
+            strlcpy(
+                entry->detail,
+                smart_home_room_get_string(zone, "ControlType"),
+                sizeof(entry->detail));
+        }
+        cJSON_Delete(response);
+    }
+
+    smart_home_room_lutron_close(&lutron);
+    return error;
+}
+
+// Hue
+
+typedef struct {
+    LanHttp* http;
+    HueBridge* bridge;
+    FuriString* headers;
+    FuriString* body;
+    FuriString* error;
+} SmartHomeRoomHue;
+
+static const char* smart_home_room_hue_open(SmartHomeRoom* instance, SmartHomeRoomHue* hue) {
+    hue->http = lan_http_alloc();
+    hue->bridge = malloc(sizeof(HueBridge));
+    hue->headers = furi_string_alloc();
+    hue->body = furi_string_alloc();
+    hue->error = furi_string_alloc();
+    lan_http_set_should_stop_callback(hue->http, smart_home_room_should_stop_callback, instance);
+
+    return hue_bridge_load(hue->bridge) ? NULL : "No Hue bridge is paired";
+}
+
+static void smart_home_room_hue_close(SmartHomeRoomHue* hue) {
+    furi_string_free(hue->error);
+    furi_string_free(hue->body);
+    furi_string_free(hue->headers);
+    // The application key is a secret.
+    memset(hue->bridge, 0, sizeof(HueBridge));
+    free(hue->bridge);
+    lan_http_free(hue->http);
+}
+
+// GET a CLIP v2 path; returns its "data" array's parent, or NULL.
+static cJSON* smart_home_room_hue_get(SmartHomeRoomHue* hue, const char* path) {
+    LanHttpRequest request;
+    hue_bridge_prepare_request(hue->bridge, true, hue->headers, &request);
+    request.method = "GET";
+    request.path = path;
+    request.timeout_ms = SMART_HOME_ROOM_READ_MS;
+    request.response_size_max = SMART_HOME_ROOM_HUE_RESPONSE_MAX;
+
+    int http_status = 0;
+    const LanHttpStatus status =
+        lan_http_request(hue->http, &request, &http_status, hue->body, hue->error);
+    cJSON* json = NULL;
+    if((status == LanHttpStatusOk) && (http_status == HUE_CLIP_HTTP_STATUS_OK)) {
+        json = cJSON_ParseWithLength(furi_string_get_cstr(hue->body), furi_string_size(hue->body));
+    } else {
+        FURI_LOG_W(
+            TAG, "GET %s: HTTP %d, %s", path, http_status, furi_string_get_cstr(hue->error));
+    }
+    furi_string_reset(hue->body);
+    return json;
+}
+
+static const char* smart_home_room_hue_service(const cJSON* resource, const char* rtype) {
+    const cJSON* service = NULL;
+    cJSON_ArrayForEach(service, cJSON_GetObjectItemCaseSensitive(resource, "services")) {
+        if(strcmp(smart_home_room_get_string(service, "rtype"), rtype) == 0) {
+            return smart_home_room_get_string(service, "rid");
+        }
+    }
+    return "";
+}
+
+static const char* smart_home_room_get_name(const cJSON* resource) {
+    return smart_home_room_get_string(
+        cJSON_GetObjectItemCaseSensitive(resource, "metadata"), "name");
+}
+
+// Rooms, then zones; each controlled through its grouped light.
+static const char* smart_home_room_hue_groups(SmartHomeRoom* instance) {
+    SmartHomeRoomHue hue;
+    const char* error = smart_home_room_hue_open(instance, &hue);
+    static const struct {
+        const char* path;
+        bool is_zone;
+    } kinds[] = {
+        {SMART_HOME_ROOM_HUE_PATH_ROOM, false},
+        {SMART_HOME_ROOM_HUE_PATH_ZONE, true},
+    };
+
+    for(size_t k = 0; (k < COUNT_OF(kinds)) && (error == NULL); ++k) {
+        cJSON* json = smart_home_room_hue_get(&hue, kinds[k].path);
+        const cJSON* resource = NULL;
+        if(json == NULL) {
+            error = "Cannot read the Hue bridge";
+        }
+        cJSON_ArrayForEach(resource, cJSON_GetObjectItemCaseSensitive(json, "data")) {
+            const char* group_id = smart_home_room_hue_service(resource, "grouped_light");
+            if(!hue_bridge_is_valid_resource_id(group_id)) {
+                continue;
+            }
+            SmartHomeRoomEntry* entry = smart_home_room_list_add(&instance->groups);
+            if(entry == NULL) {
+                break;
+            }
+            strlcpy(entry->id, group_id, sizeof(entry->id));
+            strlcpy(
+                entry->source_id,
+                smart_home_room_get_string(resource, "id"),
+                sizeof(entry->source_id));
+            entry->is_hue_zone = kinds[k].is_zone;
+            strlcpy(entry->name, smart_home_room_get_name(resource), sizeof(entry->name));
+            strlcpy(
+                entry->detail, kinds[k].is_zone ? "Hue zone" : "Hue room", sizeof(entry->detail));
+        }
+        cJSON_Delete(json);
+    }
+
+    smart_home_room_hue_close(&hue);
+    return error;
+}
+
+static bool smart_home_room_hue_is_child(
+    char children[][ROOM_CONFIG_HUE_ID_SIZE],
+    size_t count,
+    const char* id) {
+    for(size_t i = 0; i < count; ++i) {
+        if(strcmp(children[i], id) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The whole group first, then each light in it. A room lists devices, a zone
+// lists lights; a light matches either itself or its device.
+static const char* smart_home_room_hue_lights(SmartHomeRoom* instance) {
+    const SmartHomeRoomEntry* group = &instance->groups.entries[instance->group];
+    SmartHomeRoomHue hue;
+    const char* error = smart_home_room_hue_open(instance, &hue);
+    char(*children)[ROOM_CONFIG_HUE_ID_SIZE] =
+        malloc(SMART_HOME_ROOM_HUE_CHILDREN_MAX * ROOM_CONFIG_HUE_ID_SIZE);
+    size_t child_count = 0;
+
+    if(error == NULL) {
+        SmartHomeRoomEntry* whole = smart_home_room_list_add(&instance->items);
+        strlcpy(whole->id, group->id, sizeof(whole->id));
+        // A long room name is cut short.
+        strlcpy(whole->name, "All of ", sizeof(whole->name));
+        strlcat(whole->name, group->name, sizeof(whole->name));
+        strlcpy(whole->detail, group->detail, sizeof(whole->detail));
+
+        char path[HUE_CLIP_PATH_RESOURCE_SIZE];
+        snprintf(
+            path,
+            sizeof(path),
+            "%s/%s",
+            group->is_hue_zone ? SMART_HOME_ROOM_HUE_PATH_ZONE : SMART_HOME_ROOM_HUE_PATH_ROOM,
+            group->source_id);
+        cJSON* json = smart_home_room_hue_get(&hue, path);
+        const cJSON* child = NULL;
+        const cJSON* resource =
+            cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(json, "data"), 0);
+        if(json == NULL) {
+            error = "Cannot read the Hue bridge";
+        }
+        cJSON_ArrayForEach(child, cJSON_GetObjectItemCaseSensitive(resource, "children")) {
+            if(child_count < SMART_HOME_ROOM_HUE_CHILDREN_MAX) {
+                strlcpy(
+                    children[child_count++],
+                    smart_home_room_get_string(child, "rid"),
+                    ROOM_CONFIG_HUE_ID_SIZE);
+            }
+        }
+        cJSON_Delete(json);
+    }
+
+    if(error == NULL) {
+        cJSON* json = smart_home_room_hue_get(&hue, HUE_CLIP_PATH_LIGHT);
+        const cJSON* light = NULL;
+        if(json == NULL) {
+            error = "Cannot read the Hue lights";
+        }
+        cJSON_ArrayForEach(light, cJSON_GetObjectItemCaseSensitive(json, "data")) {
+            const char* id = smart_home_room_get_string(light, "id");
+            const char* owner = smart_home_room_get_string(
+                cJSON_GetObjectItemCaseSensitive(light, "owner"), "rid");
+            const bool is_member = smart_home_room_hue_is_child(children, child_count, id) ||
+                                   smart_home_room_hue_is_child(children, child_count, owner);
+            if(!is_member || !hue_bridge_is_valid_resource_id(id)) {
+                continue;
+            }
+            SmartHomeRoomEntry* entry = smart_home_room_list_add(&instance->items);
+            if(entry == NULL) {
+                break;
+            }
+            strlcpy(entry->id, id, sizeof(entry->id));
+            strlcpy(entry->name, smart_home_room_get_name(light), sizeof(entry->name));
+            strlcpy(entry->detail, "Hue light", sizeof(entry->detail));
+        }
+        cJSON_Delete(json);
+    }
+
+    free(children);
+    smart_home_room_hue_close(&hue);
+    return error;
+}
+
+// Worker
+
+static int32_t smart_home_room_thread(void* context) {
+    SmartHomeRoom* instance = context;
+    const bool is_lutron = (instance->source == SmartHomeRoomSourceLutron);
+    const char* error = NULL;
+
+    if(instance->job == SmartHomeRoomJobGroups) {
+        error = is_lutron ? smart_home_room_lutron_areas(instance) :
+                            smart_home_room_hue_groups(instance);
+        smart_home_room_list_finish(&instance->groups, error);
+    } else {
+        error = is_lutron ? smart_home_room_lutron_zones(instance) :
+                            smart_home_room_hue_lights(instance);
+        smart_home_room_list_finish(&instance->items, error);
+    }
+
+    if(!instance->should_stop) {
+        instance->callback(instance->context);
+    }
+    return 0;
+}
+
+static void smart_home_room_join(SmartHomeRoom* instance) {
+    if(instance->thread != NULL) {
+        instance->should_stop = true;
+        furi_thread_join(instance->thread);
+        furi_thread_free(instance->thread);
+        instance->thread = NULL;
+    }
+}
+
+static void smart_home_room_start(SmartHomeRoom* instance, SmartHomeRoomJob job) {
+    smart_home_room_join(instance);
+    instance->job = job;
+    instance->should_stop = false;
+    instance->thread = furi_thread_alloc_ex(
+        "SmartHomeRoom", SMART_HOME_ROOM_STACK_SIZE, smart_home_room_thread, instance);
+    furi_thread_start(instance->thread);
+}
+
+// Public API
+
+SmartHomeRoom* smart_home_room_alloc(SmartHomeRoomCallback callback, void* context) {
+    furi_check(callback);
+
+    SmartHomeRoom* instance = malloc(sizeof(SmartHomeRoom));
+    memset(instance, 0, sizeof(SmartHomeRoom));
+    instance->callback = callback;
+    instance->context = context;
+    smart_home_room_list_init(&instance->groups, SMART_HOME_ROOM_GROUPS_MAX);
+    smart_home_room_list_init(&instance->items, SMART_HOME_ROOM_ITEMS_MAX);
+    return instance;
+}
+
+void smart_home_room_free(SmartHomeRoom* instance) {
+    furi_check(instance);
+    smart_home_room_join(instance);
+    free(instance->groups.entries);
+    free(instance->items.entries);
+    free(instance);
+}
+
+RoomConfig* smart_home_room_get_config(SmartHomeRoom* instance) {
+    furi_check(instance);
+    return &instance->config;
+}
+
+bool smart_home_room_load_config(SmartHomeRoom* instance, FuriString* error) {
+    furi_check(instance);
+    return room_config_load(&instance->config, error);
+}
+
+bool smart_home_room_save_config(SmartHomeRoom* instance) {
+    furi_check(instance);
+    return room_config_save(&instance->config);
+}
+
+size_t smart_home_room_get_target(const SmartHomeRoom* instance) {
+    furi_check(instance);
+    return instance->target;
+}
+
+void smart_home_room_set_target(SmartHomeRoom* instance, size_t target) {
+    furi_check(instance);
+    furi_check(target < instance->config.target_count);
+    instance->target = target;
+}
+
+SmartHomeRoomSource smart_home_room_get_source(const SmartHomeRoom* instance) {
+    furi_check(instance);
+    return instance->source;
+}
+
+bool smart_home_room_is_paired(SmartHomeRoomSource source) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    const bool is_paired = storage_file_exists(
+        storage,
+        (source == SmartHomeRoomSourceLutron) ? SMART_HOME_ROOM_LUTRON_CERT_PATH :
+                                                SMART_HOME_ROOM_HUE_BRIDGE_PATH);
+    furi_record_close(RECORD_STORAGE);
+    return is_paired;
+}
+
+void smart_home_room_load_groups(SmartHomeRoom* instance, SmartHomeRoomSource source) {
+    furi_check(instance);
+    smart_home_room_join(instance);
+    instance->source = source;
+    smart_home_room_list_start(&instance->groups);
+    smart_home_room_start(instance, SmartHomeRoomJobGroups);
+}
+
+void smart_home_room_load_items(SmartHomeRoom* instance, size_t group) {
+    furi_check(instance);
+    furi_check(group < instance->groups.count);
+    smart_home_room_join(instance);
+    instance->group = group;
+    smart_home_room_list_start(&instance->items);
+    smart_home_room_start(instance, SmartHomeRoomJobItems);
+}
+
+void smart_home_room_cancel(SmartHomeRoom* instance) {
+    furi_check(instance);
+    instance->should_stop = true;
+}
+
+const SmartHomeRoomList* smart_home_room_get_groups(const SmartHomeRoom* instance) {
+    furi_check(instance);
+    return &instance->groups;
+}
+
+const SmartHomeRoomList* smart_home_room_get_items(const SmartHomeRoom* instance) {
+    furi_check(instance);
+    return &instance->items;
+}
+
+const SmartHomeRoomEntry* smart_home_room_get_group(const SmartHomeRoom* instance) {
+    furi_check(instance);
+    return &instance->groups.entries[instance->group];
+}
+
+static bool smart_home_room_is_lutron(const SmartHomeRoom* instance) {
+    return instance->source == SmartHomeRoomSourceLutron;
+}
+
+bool smart_home_room_item_is_added(SmartHomeRoom* instance, size_t item) {
+    furi_check(instance);
+    furi_check(item < instance->items.count);
+    const SmartHomeRoomEntry* entry = &instance->items.entries[item];
+    const RoomTarget* target = &instance->config.targets[instance->target];
+
+    return smart_home_room_is_lutron(instance) ?
+               (room_config_find_zone(target, entry->number) >= 0) :
+               (room_config_find_hue(target, entry->id) >= 0);
+}
+
+bool smart_home_room_toggle_item(SmartHomeRoom* instance, size_t item) {
+    furi_check(instance);
+    furi_check(item < instance->items.count);
+    const SmartHomeRoomEntry* entry = &instance->items.entries[item];
+    RoomTarget* target = &instance->config.targets[instance->target];
+    bool is_done = false;
+
+    if(smart_home_room_is_lutron(instance)) {
+        is_done = room_config_remove_zone(target, entry->number) ||
+                  room_config_add_zone(target, entry->number, entry->name);
+    } else {
+        is_done = room_config_remove_hue(target, entry->id) ||
+                  room_config_add_hue(target, entry->id, entry->name);
+    }
+
+    return is_done && room_config_save(&instance->config);
+}

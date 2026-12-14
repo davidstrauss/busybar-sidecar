@@ -4,7 +4,8 @@ App(
     apptype=FlipperAppType.SETTINGS,
     entry_point="smart_home_settings_entry",
     requires=["gui", "front_display", "back_display", "wifi_settings"],
-    stack_size=4 * 1024,
+    # room.json is parsed and written on this thread by the room editor
+    stack_size=6 * 1024,
     order=20,
     targets=["f20", "f21", "f22"],
 )

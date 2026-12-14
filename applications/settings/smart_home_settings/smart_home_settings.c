@@ -143,6 +143,29 @@ static void smart_home_settings_handle_matter_event(const void* message, void* c
     if(do_send_event) smart_home_settings_send_custom_event(app, our_event);
 }
 
+// Runs in the worker thread. Never blocks for long: the event loop may already
+// have stopped while the app waits for the worker to end.
+static void smart_home_settings_lan_callback(bool is_done, void* context) {
+    SmartHomeSettings* instance = context;
+    const uint32_t event = is_done ? AppEventLanDone : AppEventLanProgress;
+    const uint32_t timeout_ms = is_done ? 1000 : 0;
+    furi_message_queue_put(instance->event_queue, &event, furi_ms_to_ticks(timeout_ms));
+}
+
+// Runs in the room editor's worker thread.
+static void smart_home_settings_room_callback(void* context) {
+    SmartHomeSettings* instance = context;
+    const uint32_t event = AppEventRoomCatalogDone;
+    furi_message_queue_put(instance->event_queue, &event, furi_ms_to_ticks(1000));
+}
+
+void smart_home_settings_open_room(SmartHomeSettings* instance) {
+    furi_assert(instance);
+    if(instance->room == NULL) {
+        instance->room = smart_home_room_alloc(smart_home_settings_room_callback, instance);
+    }
+}
+
 static SmartHomeSettings* smart_home_settings_alloc(void) {
     SmartHomeSettings* instance = malloc(sizeof(SmartHomeSettings));
 
@@ -167,6 +190,7 @@ static SmartHomeSettings* smart_home_settings_alloc(void) {
     instance->wifi = furi_record_open(RECORD_WIFI);
 
     instance->token_short_id = NULL;
+    instance->lan = smart_home_lan_alloc(smart_home_settings_lan_callback, instance);
 
     with_gui(instance->gui, {
         GuiLayer* layer = gui_get_layer(instance->gui, GuiLayerIdMain);
@@ -216,6 +240,10 @@ static SmartHomeSettings* smart_home_settings_alloc(void) {
 
 static void smart_home_settings_free(SmartHomeSettings* instance) {
     scene_manager_free(instance->scene_manager);
+    smart_home_lan_free(instance->lan);
+    if(instance->room != NULL) {
+        smart_home_room_free(instance->room);
+    }
 
     with_gui(instance->gui, {
         GuiLayer* layer = gui_get_layer(instance->gui, GuiLayerIdMain);

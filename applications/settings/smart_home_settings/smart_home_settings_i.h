@@ -22,6 +22,8 @@
 #include <settings_helpers/gui_params.h>
 
 #include "scenes/smart_home_scenes.h"
+#include "smart_home_lan.h"
+#include "smart_home_room.h"
 
 #include "../wifi_settings/wifi_settings.h"
 
@@ -45,6 +47,11 @@ typedef enum {
     AppEventMatterCommFail,
 
     AppEventRequiredWifiNotAvailable,
+
+    AppEventLanProgress,
+    AppEventLanDone,
+
+    AppEventRoomCatalogDone,
 
     AppEventSceneEventsStart,
 } AppEvent;
@@ -78,6 +85,9 @@ typedef struct {
     Widget* back_scene_window;
 
     FuriString* token_short_id;
+
+    SmartHomeLan* lan;
+    SmartHomeRoom* room; // the room editor, allocated when it is first opened
 } SmartHomeSettings;
 
 void smart_home_settings_send_custom_event(SmartHomeSettings* instance, uint32_t event);
@@ -85,6 +95,9 @@ void smart_home_settings_send_custom_event(SmartHomeSettings* instance, uint32_t
 bool smart_home_settings_check_wifi_connectivity(SmartHomeSettings* instance);
 
 bool smart_home_settings_exit_if_last(SmartHomeSettings* instance);
+
+/** Allocate the room editor if it is not yet. */
+void smart_home_settings_open_room(SmartHomeSettings* instance);
 
 #ifdef __cplusplus
 }

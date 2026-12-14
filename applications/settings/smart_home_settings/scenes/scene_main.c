@@ -5,7 +5,22 @@
 typedef enum {
     SceneSubmenuIndexMatter,
     SceneSubmenuIndexHomeAssistant,
+    SceneSubmenuIndexWiim,
+    SceneSubmenuIndexLutron,
+    SceneSubmenuIndexHue,
+    SceneSubmenuIndexRoom,
 } SceneSubmenuIndex;
+
+typedef struct {
+    SceneSubmenuIndex index;
+    SmartHomeLanKind kind;
+} SceneLanItem;
+
+static const SceneLanItem smart_home_scene_main_lan_items[] = {
+    {SceneSubmenuIndexWiim, SmartHomeLanKindWiim},
+    {SceneSubmenuIndexLutron, SmartHomeLanKindLutron},
+    {SceneSubmenuIndexHue, SmartHomeLanKindHue},
+};
 
 typedef enum {
     SceneCustomEventMenuItemClicked = AppEventSceneEventsStart,
@@ -56,6 +71,25 @@ static void smart_home_scene_main_on_enter(void* context) {
                 "Home Assistant",
                 NULL,
                 SceneSubmenuIndexHomeAssistant,
+                add_callback ? smart_home_scene_main_submenu_item_callback : NULL,
+                app);
+
+            for(size_t i = 0; i < COUNT_OF(smart_home_scene_main_lan_items); ++i) {
+                submenu_add_item(
+                    scene->submenus[display],
+                    smart_home_lan_get_kind_info(smart_home_scene_main_lan_items[i].kind)
+                        ->menu_text,
+                    NULL,
+                    smart_home_scene_main_lan_items[i].index,
+                    add_callback ? smart_home_scene_main_submenu_item_callback : NULL,
+                    app);
+            }
+
+            submenu_add_item(
+                scene->submenus[display],
+                "Room screen",
+                add_callback ? "Symbols and their devices" : NULL,
+                SceneSubmenuIndexRoom,
                 add_callback ? smart_home_scene_main_submenu_item_callback : NULL,
                 app);
 
@@ -121,6 +155,24 @@ static bool smart_home_scene_main_on_event(const SceneManagerEvent* event, void*
                     nav_bar_push_location(app->back_nav_bar, "HOME ASSISTANT");
                 });
                 scene_manager_next_scene(app->scene_manager, SceneIdHomeAssistant);
+            } else if(scene->menu_idx == SceneSubmenuIndexRoom) {
+                smart_home_settings_open_room(app);
+                with_gui(app->gui, { nav_bar_push_location(app->back_nav_bar, "ROOM"); });
+                scene_manager_next_scene(app->scene_manager, SceneIdRoom);
+            } else if(
+                (scene->menu_idx >= SceneSubmenuIndexWiim) &&
+                (scene->menu_idx - SceneSubmenuIndexWiim <
+                 COUNT_OF(smart_home_scene_main_lan_items))) {
+                const SceneLanItem* item =
+                    &smart_home_scene_main_lan_items[scene->menu_idx - SceneSubmenuIndexWiim];
+                furi_check(item->index == scene->menu_idx);
+                const SmartHomeLanKind kind = item->kind;
+                smart_home_lan_set_kind(app->lan, kind);
+                with_gui(app->gui, {
+                    nav_bar_push_location(
+                        app->back_nav_bar, smart_home_lan_get_kind_info(kind)->location);
+                });
+                scene_manager_next_scene(app->scene_manager, SceneIdLan);
             } else {
                 furi_crash();
             }

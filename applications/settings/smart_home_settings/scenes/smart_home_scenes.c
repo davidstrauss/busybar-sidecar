@@ -16,6 +16,16 @@ extern const Scene smart_home_scene_home_assistant_revoke;
 
 extern const Scene smart_home_scene_wrecked;
 
+extern const Scene smart_home_scene_lan;
+extern const Scene smart_home_scene_lan_scan;
+extern const Scene smart_home_scene_lan_connect;
+
+extern const Scene smart_home_scene_room;
+extern const Scene smart_home_scene_room_target;
+extern const Scene smart_home_scene_room_devices;
+extern const Scene smart_home_scene_room_groups;
+extern const Scene smart_home_scene_room_items;
+
 const Scene* const smart_home_scenes[SceneIdsCount] = {
     [SceneIdMain] = &smart_home_scene_main,
 
@@ -32,4 +42,14 @@ const Scene* const smart_home_scenes[SceneIdsCount] = {
     [SceneIdHomeAssistantRevoke] = &smart_home_scene_home_assistant_revoke,
 
     [SceneIdWrecked] = &smart_home_scene_wrecked,
+
+    [SceneIdLan] = &smart_home_scene_lan,
+    [SceneIdLanScan] = &smart_home_scene_lan_scan,
+    [SceneIdLanConnect] = &smart_home_scene_lan_connect,
+
+    [SceneIdRoom] = &smart_home_scene_room,
+    [SceneIdRoomTarget] = &smart_home_scene_room_target,
+    [SceneIdRoomDevices] = &smart_home_scene_room_devices,
+    [SceneIdRoomGroups] = &smart_home_scene_room_groups,
+    [SceneIdRoomItems] = &smart_home_scene_room_items,
 };

@@ -15,21 +15,19 @@
 #define FRONT_BAR_H      (4)
 #define FRONT_BAR_MARGIN (1)
 #define FRONT_SHADE_W    (8) // a shade is full height, on the left
-#define FRONT_SHADE_GAP  (1) // between two shades
-#define FRONT_LIGHTS_GAP (3) // between the shades and the lights
+#define FRONT_SHADE_GAP  (1) // after each shade
 
 // Back layout: the same symbols doubled in 22-pixel slots, a framed bar, and
 // a row of small symbols under it; labels take the bottom.
-#define BACK_SCALE     (2)
-#define BACK_SLOT      (22)
-#define BACK_GROUP_GAP (8) // extra space between the shades and the lights
-#define BACK_ICON_Y    (4)
-#define BACK_BAR_X     (6)
-#define BACK_BAR_W     (148)
-#define BACK_BAR_Y     (32)
-#define BACK_BAR_H     (12)
-#define BACK_ROW_Y     (50)
-#define BACK_LABELS_Y  (60)
+#define BACK_SCALE    (2)
+#define BACK_SLOT     (22)
+#define BACK_ICON_Y   (4)
+#define BACK_BAR_X    (6)
+#define BACK_BAR_W    (148)
+#define BACK_BAR_Y    (32)
+#define BACK_BAR_H    (12)
+#define BACK_ROW_Y    (50)
+#define BACK_LABELS_Y (60)
 
 // Brightness of what is not selected, out of 255: readable while choosing,
 // nearly gone while adjusting, so the one being set stands alone.
@@ -454,33 +452,13 @@ static void front_art(
     }
 }
 
-// X offset of a slot from the left of the strip; slot == slot count gives the strip's width.
-// The shades and the lights are set apart by an extra gap.
-static int room_draw_slot_x(const RoomConfig* config, int slot, int slot_width, int gap) {
-    int x = 0;
-    int index = 0;
-    bool was_shade = false;
-    for(size_t i = 0; i < config->target_count; ++i) {
-        if(room_draw_is_merged(config, i)) {
-            continue;
-        }
-        const bool is_shade = room_draw_icon_is_shade(config->targets[i].icon);
-        if((index > 0) && (is_shade != was_shade)) {
-            x += gap;
-        }
-        if(index == slot) {
-            return x;
-        }
-        x += slot_width;
-        was_shade = is_shade;
-        ++index;
-    }
-    return x;
+// X offset of a back display slot from the left of the strip.
+static int back_slot_x(int slot) {
+    return slot * BACK_SLOT;
 }
 
-static int room_draw_strip_left(const RoomConfig* config, int slot_width, int gap, int width) {
-    const int count = (int)room_draw_slot_count(config);
-    return (width - room_draw_slot_x(config, count, slot_width, gap)) / 2;
+static int back_strip_left(const RoomConfig* config) {
+    return ((int)ROOM_DRAW_BACK_W - back_slot_x((int)room_draw_slot_count(config))) / 2;
 }
 
 // Where the front display puts each target: the shades, full height, on the
@@ -532,8 +510,7 @@ static void front_layout(const RoomConfig* config, FrontLayout* out) {
         }
     }
 
-    const int lights_x = (x > 0) ? (x - FRONT_SHADE_GAP + FRONT_LIGHTS_GAP) : 0;
-    out->bar_x = MAX(lights_x, FRONT_BAR_MARGIN);
+    out->bar_x = MAX(x, FRONT_BAR_MARGIN);
     // Flush right, as the shades are flush left.
     out->bar_w = (int)ROOM_DRAW_FRONT_W - out->bar_x;
 
@@ -877,7 +854,7 @@ static void back_art_doubled(
 
 static void back_draw_icons(const RoomDrawScene* scene, uint8_t* pixels) {
     const RoomConfig* config = scene->config;
-    const int left = room_draw_strip_left(config, BACK_SLOT, BACK_GROUP_GAP, ROOM_DRAW_BACK_W);
+    const int left = back_strip_left(config);
     const int icon_w = ROOM_DRAW_ICON_W * BACK_SCALE;
     const int icon_h = ROOM_DRAW_ICON_H * BACK_SCALE;
     const bool is_idle = (scene->mode == RoomDrawModeIdle);
@@ -913,8 +890,7 @@ static void back_draw_icons(const RoomDrawScene* scene, uint8_t* pixels) {
 
         IconMask mask;
         room_draw_mask_icon(config->targets[i].icon, level, mask);
-        const int x0 = left + room_draw_slot_x(config, slot, BACK_SLOT, BACK_GROUP_GAP) +
-                       (BACK_SLOT - icon_w) / 2;
+        const int x0 = left + back_slot_x(slot) + (BACK_SLOT - icon_w) / 2;
         for(int y = 0; y < ROOM_DRAW_ICON_H; ++y) {
             for(int x = 0; x < ROOM_DRAW_ICON_W; ++x) {
                 if(mask[y][x] != MaskNone) {
@@ -936,10 +912,8 @@ static void back_draw_icons(const RoomDrawScene* scene, uint8_t* pixels) {
     if(!is_idle && room_draw_marked_span(scene, &first, &last)) {
         const bool is_adjusting = (scene->mode == RoomDrawModeAdjust);
         const uint8_t frame = is_adjusting ? 255 : 120;
-        const int x0 = left + room_draw_slot_x(config, first, BACK_SLOT, BACK_GROUP_GAP) +
-                       (BACK_SLOT - icon_w) / 2;
-        const int width = room_draw_slot_x(config, last, BACK_SLOT, BACK_GROUP_GAP) -
-                          room_draw_slot_x(config, first, BACK_SLOT, BACK_GROUP_GAP) + icon_w + 6;
+        const int x0 = left + back_slot_x(first) + (BACK_SLOT - icon_w) / 2;
+        const int width = back_slot_x(last) - back_slot_x(first) + icon_w + 6;
         back_frame(pixels, x0 - 3, BACK_ICON_Y - 3, width, icon_h + 6, frame);
         if(is_adjusting) {
             // A second frame: this one is being set, not just chosen.

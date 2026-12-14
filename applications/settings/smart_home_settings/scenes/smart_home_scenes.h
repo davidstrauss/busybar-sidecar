@@ -27,6 +27,7 @@ typedef enum {
     SceneIdRoomDevices,
     SceneIdRoomGroups,
     SceneIdRoomItems,
+    SceneIdRoomDevice,
 
     SceneIdsCount,
 } SceneId;

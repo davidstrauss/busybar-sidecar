@@ -2,8 +2,9 @@
  * @brief The room screen's editor: the room being edited, and what the paired
  * Lutron processor and Hue bridge offer to put in it.
  *
- * Lists are fetched by a worker thread, which reports with the app's custom
- * event AppEventRoomCatalogDone. Every edit is saved to room.json at once.
+ * Lists are fetched, and a device's status read or the device indicated, by a
+ * worker thread, which reports with the app's custom event
+ * AppEventRoomCatalogDone. Every edit is saved to room.json at once.
  */
 #pragma once
 
@@ -32,6 +33,7 @@ typedef struct {
     char id[ROOM_CONFIG_HUE_ID_SIZE]; /**< Hue: the grouped light or the light. */
     char source_id[ROOM_CONFIG_HUE_ID_SIZE]; /**< Hue group: its room or zone resource. */
     bool is_hue_zone; /**< Hue group: a zone rather than a room. */
+    bool is_hue_group; /**< Hue item: a whole room or zone (a grouped light). */
     char name[SMART_HOME_ROOM_NAME_SIZE];
     char detail[SMART_HOME_ROOM_NAME_SIZE]; /**< Parent area, load type or kind. */
 } SmartHomeRoomEntry;
@@ -45,6 +47,14 @@ typedef struct {
     bool is_ok;
     char error[SMART_HOME_ROOM_ERROR_SIZE];
 } SmartHomeRoomList;
+
+/** The item being looked at: its status, read or being read. */
+typedef struct {
+    bool is_loading; /**< Reading the status, or indicating. */
+    bool is_indicating; /**< Flashing the light or jogging the shade. */
+    bool is_known; /**< @ref status holds the status; else the error, if any. */
+    char status[SMART_HOME_ROOM_NAME_SIZE]; /**< "On, 45%", "30% open", or why it failed. */
+} SmartHomeRoomDevice;
 
 typedef struct SmartHomeRoom SmartHomeRoom;
 
@@ -101,6 +111,18 @@ int smart_home_room_get_last_group(const SmartHomeRoom* instance);
 
 /** The group whose items are listed. */
 const SmartHomeRoomEntry* smart_home_room_get_group(const SmartHomeRoom* instance);
+
+/** Look at one item of the item list: start reading its status. */
+void smart_home_room_select_item(SmartHomeRoom* instance, size_t item);
+
+/** The item looked at last (0 after the item list is loaded). */
+size_t smart_home_room_get_selected_item(const SmartHomeRoom* instance);
+
+/** Flash the selected light, or jog the shade, then read its status again. */
+void smart_home_room_indicate(SmartHomeRoom* instance);
+
+/** The selected item's status; read only after AppEventRoomCatalogDone. */
+const SmartHomeRoomDevice* smart_home_room_get_device(const SmartHomeRoom* instance);
 
 /** Whether an item of the item list is in the symbol being edited. */
 bool smart_home_room_item_is_added(SmartHomeRoom* instance, size_t item);

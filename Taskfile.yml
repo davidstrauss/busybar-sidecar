@@ -1,5 +1,12 @@
 version: '3'
 
+vars:
+  # The stock Si917 firmware on the bar (1.6.2-rc, commit 15e28273) only talks to a
+  # main-MCU build that presents its git hash in the intercom handshake. Sidecar builds
+  # must claim it, or Wi-Fi and BLE stop working. Override when the bar runs other stock.
+  STOCK_INTERCOM_VERSION: '{{.STOCK_INTERCOM_VERSION | default "15e28273"}}'
+  RELEASE_FLAGS: DEBUG=0 COMPACT=1 INTERCOM_FORCE_VERSION={{.STOCK_INTERCOM_VERSION}}
+
 tasks:
   build:
     desc: Build the firmware for both MCUs (U5 + Si917)
@@ -37,9 +44,28 @@ tasks:
       - ./fbt lint
 
   flash:usb:
-    desc: Build and install firmware + resources over USB (device at 10.0.4.20)
+    desc: Build (release) and install the U5 firmware + resources over USB (device at 10.0.4.20); the Si917 stays stock
     cmds:
-      - ./fbt flash_usb
+      - ./fbt {{.RELEASE_FLAGS}} flash_usb
+
+  release:
+    desc: Build the U5-only update bundle (release flags, stock Si917 intercom version) into dist/sidecar/
+    cmds:
+      - rm -f fbt_layers/fbtng/build/f22-firmware-*/flash_usb_22.tgz
+      # flash_usb builds the bundle, then fails at the upload step when no bar is attached
+      - ./fbt {{.RELEASE_FLAGS}} flash_usb || true
+      - |
+        set -eu
+        bundle=$(ls fbt_layers/fbtng/build/f22-firmware-*/flash_usb_22.tgz)
+        if tar -tzf "$bundle" | grep -qi -e '\.rps$' -e sil; then
+          echo "Refusing: $bundle contains Si917 firmware" >&2
+          exit 1
+        fi
+        name="sidecar-$(git describe --always --dirty)-f22-u5-update.tgz"
+        mkdir -p dist/sidecar
+        cp "$bundle" "dist/sidecar/$name"
+        (cd dist/sidecar && sha256sum "$name" > "$name.sha256")
+        echo "dist/sidecar/$name"
 
   resources:upload:
     desc: Build and upload the U5 resources over USB

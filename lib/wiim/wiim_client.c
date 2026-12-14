@@ -2,6 +2,8 @@
 
 #include <cjson/cJSON.h>
 
+#include <stdarg.h>
+
 #define TAG "WiimClient"
 
 #define WIIM_CLIENT_HTTP_STATUS_OK     (200)
@@ -19,12 +21,14 @@
     "<s:Envelope s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\" " \
     "xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>"             \
     "<u:%s xmlns:u=\"%s\">%s</u:%s></s:Body></s:Envelope>"
-#define WIIM_CLIENT_ARGS_INSTANCE    "<InstanceID>0</InstanceID>"
-#define WIIM_CLIENT_ARGS_CHANNEL     WIIM_CLIENT_ARGS_INSTANCE "<Channel>Master</Channel>"
-#define WIIM_CLIENT_ARGS_PLAY        WIIM_CLIENT_ARGS_INSTANCE "<Speed>1</Speed>"
-#define WIIM_CLIENT_ARGS_VOLUME      WIIM_CLIENT_ARGS_CHANNEL "<DesiredVolume>%lu</DesiredVolume>"
-#define WIIM_CLIENT_ARGS_KEY_MAPPING ""
-#define WIIM_CLIENT_ARGS_SIZE        (128)
+#define WIIM_CLIENT_ARGS_INSTANCE     "<InstanceID>0</InstanceID>"
+#define WIIM_CLIENT_ARGS_CHANNEL      WIIM_CLIENT_ARGS_INSTANCE "<Channel>Master</Channel>"
+#define WIIM_CLIENT_ARGS_PLAY         WIIM_CLIENT_ARGS_INSTANCE "<Speed>1</Speed>"
+#define WIIM_CLIENT_ARGS_VOLUME       WIIM_CLIENT_ARGS_CHANNEL "<DesiredVolume>%lu</DesiredVolume>"
+#define WIIM_CLIENT_ARGS_KEY_MAPPING  ""
+#define WIIM_CLIENT_ARGS_SIZE         (128)
+#define WIIM_CLIENT_QUEUE_FIRST_INDEX (1U)
+#define WIIM_CLIENT_MS_PER_SECOND     (1000U)
 
 typedef struct {
     const char* type;
@@ -38,6 +42,8 @@ struct WiimClient {
     FuriString* error;
     FuriString* headers;
     FuriString* soap;
+    WiimClientProgressCallback progress_callback;
+    void* progress_context;
 };
 
 static const WiimClientUpnpServiceInfo wiim_client_upnp_services[] = {
@@ -56,10 +62,46 @@ static const uint16_t wiim_client_upnp_ports[] = {
     WIIM_CONFIG_UPNP_PORT_FALLBACK,
 };
 
+static void wiim_client_report(WiimClient* instance, const char* format, ...) {
+    if(instance->progress_callback == NULL) {
+        return;
+    }
+
+    va_list args;
+    va_start(args, format);
+    FuriString* message = furi_string_alloc_vprintf(format, args);
+    va_end(args);
+
+    instance->progress_callback(furi_string_get_cstr(message), instance->progress_context);
+    furi_string_free(message);
+}
+
 static bool wiim_client_run(WiimClient* instance, const LanHttpRequest* request) {
+    const char* scheme = (request->security == LanHttpSecurityPlain) ? "http" : "https";
+    wiim_client_report(
+        instance, "%s %s://%s%s ...", request->method, scheme, request->host, request->path);
+
+    const uint32_t started_ticks = furi_get_tick();
     int http_status = 0;
     const LanHttpStatus status =
         lan_http_request(instance->http, request, &http_status, instance->body, instance->error);
+    const uint32_t elapsed_ms = (furi_get_tick() - started_ticks) * WIIM_CLIENT_MS_PER_SECOND /
+                                furi_kernel_get_tick_frequency();
+
+    if(status != LanHttpStatusOk) {
+        wiim_client_report(
+            instance,
+            "  failed after %lu ms: %s",
+            elapsed_ms,
+            furi_string_get_cstr(instance->error));
+    } else {
+        wiim_client_report(
+            instance,
+            "  HTTP %d after %lu ms, %zu bytes",
+            http_status,
+            elapsed_ms,
+            furi_string_size(instance->body));
+    }
 
     bool success = false;
     if(status != LanHttpStatusOk) {
@@ -114,9 +156,14 @@ static bool wiim_client_probe_scheme(WiimClient* instance, WiimConfig* config, W
 
     bool is_found = wiim_client_api_request(
         instance, config->host, scheme, &config->fingerprint, WIIM_CLIENT_COMMAND_STATUS);
-    if(is_found && !wiim_client_is_json_object(instance->body)) {
-        furi_string_set_str(instance->error, "getStatusEx did not return JSON");
-        is_found = false;
+    if(is_found) {
+        wiim_client_report(instance, "  parsing the answer as JSON");
+        if(!wiim_client_is_json_object(instance->body)) {
+            furi_string_set_str(instance->error, "getStatusEx did not return JSON");
+            is_found = false;
+        } else {
+            wiim_client_report(instance, "  JSON object, OK");
+        }
     }
 
     if(!is_found || (scheme != WiimSchemeHttps)) {
@@ -129,6 +176,7 @@ static bool wiim_client_probe_scheme(WiimClient* instance, WiimConfig* config, W
 static void wiim_client_probe_upnp(WiimClient* instance, WiimConfig* config) {
     FuriString* status_json = furi_string_alloc_set(instance->body);
 
+    wiim_client_report(instance, "Looking for the UPnP port");
     config->upnp_port = 0;
     wiim_client_upnp(
         instance,
@@ -151,7 +199,18 @@ WiimClient* wiim_client_alloc(LanHttp* http, uint32_t timeout_ms) {
     instance->error = furi_string_alloc();
     instance->headers = furi_string_alloc();
     instance->soap = furi_string_alloc();
+    instance->progress_callback = NULL;
+    instance->progress_context = NULL;
     return instance;
+}
+
+void wiim_client_set_progress_callback(
+    WiimClient* instance,
+    WiimClientProgressCallback callback,
+    void* context) {
+    furi_check(instance);
+    instance->progress_callback = callback;
+    instance->progress_context = context;
 }
 
 void wiim_client_free(WiimClient* instance) {
@@ -300,6 +359,52 @@ bool wiim_client_set_volume(WiimClient* instance, WiimConfig* config, uint32_t v
     snprintf(arguments, sizeof(arguments), WIIM_CLIENT_ARGS_VOLUME, volume);
     return wiim_client_upnp(
         instance, config, WiimUpnpServiceRenderingControl, "SetVolume", arguments);
+}
+
+bool wiim_client_play_youtube_music(
+    WiimClient* instance,
+    WiimConfig* config,
+    const char* resource,
+    const char* name) {
+    furi_check(instance);
+    furi_check(config);
+    furi_check(resource);
+    furi_check(name);
+
+    FuriString* queue = furi_string_alloc();
+    FuriString* arguments = furi_string_alloc();
+    bool success = wiim_queue_youtube_music(resource, name, queue);
+
+    if(!success) {
+        furi_string_set_str(instance->error, "Invalid YouTube Music resource or queue name");
+    } else {
+        furi_string_set_str(arguments, "<QueueContext>");
+        wiim_queue_cat_escaped(arguments, furi_string_get_cstr(queue));
+        furi_string_cat_str(arguments, "</QueueContext>");
+        success = wiim_client_upnp(
+            instance,
+            config,
+            WiimUpnpServicePlayQueue,
+            "CreateQueue",
+            furi_string_get_cstr(arguments));
+    }
+
+    if(success) {
+        furi_string_set_str(arguments, "<QueueName>");
+        wiim_queue_cat_escaped(arguments, name);
+        furi_string_cat_printf(
+            arguments, "</QueueName><Index>%u</Index>", WIIM_CLIENT_QUEUE_FIRST_INDEX);
+        success = wiim_client_upnp(
+            instance,
+            config,
+            WiimUpnpServicePlayQueue,
+            "PlayQueueWithIndex",
+            furi_string_get_cstr(arguments));
+    }
+
+    furi_string_free(arguments);
+    furi_string_free(queue);
+    return success;
 }
 
 bool wiim_client_get_presets(

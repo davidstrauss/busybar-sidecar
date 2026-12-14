@@ -64,7 +64,8 @@ $CC -std=gnu11 -O1 -g -w \
     "$ROOT/lib/mongoose/mongoose.c" \
     "$ROOT/lib/fetch/fetch_chunked.c" \
     "$ROOT/lib/lan_http/lan_http.c" \
-    "$ROOT/lib/wiim/wiim_client.c" "$ROOT/lib/wiim/wiim_presets.c" \
+    "$ROOT/lib/wiim/wiim_client.c" "$ROOT/lib/wiim/wiim_presets.c" "$ROOT/lib/wiim/wiim_queue.c" \
+    "$ROOT/lib/wiim/wiim_discovery.c" \
     "$ROOT/lib/hue/hue_events.c" \
     "$ROOT/lib/cjson/cJSON.c" \
     "$HERE/host_shim.c" \

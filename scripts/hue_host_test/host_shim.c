@@ -102,6 +102,10 @@ uint32_t furi_ms_to_ticks(uint32_t ms) {
     return ms;
 }
 
+uint32_t furi_kernel_get_tick_frequency(void) {
+    return 1000;
+}
+
 void* furi_record_open(const char* name) {
     UNUSED(name);
     return (void*)1;
@@ -189,6 +193,12 @@ static void host_string_vcat(FuriString* string, const char* format, va_list arg
     free(string->data);
     string->data = data;
     string->size += (size_t)n;
+}
+
+FuriString* furi_string_alloc_vprintf(const char* format, va_list args) {
+    FuriString* string = furi_string_alloc();
+    host_string_vcat(string, format, args);
+    return string;
 }
 
 FuriString* furi_string_alloc_printf(const char* format, ...) {

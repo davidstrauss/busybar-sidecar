@@ -9,6 +9,7 @@
  */
 #include <lan_http/lan_http.h>
 #include <wiim/wiim_client.h>
+#include <wiim/wiim_discovery.h>
 #include <hue/hue_events.h>
 
 #include <unistd.h>
@@ -403,6 +404,116 @@ static void test_wiim_presets(TestContext* test) {
         "");
 }
 
+static void test_wiim_queue(TestContext* test) {
+    static const char* const expected =
+        "<?xml version=\"1.0\" ?><PlayList><ListName>Focus &amp; Flow</ListName><ListInfo>"
+        "<SourceName>YouTubeMusic</SourceName>"
+        "<SearchUrl>https://youtubemediaconnect.googleapis.com/v1/playlists/PLab-12_x:loadItems"
+        "?pageSize=50</SearchUrl><TrackNumber>0</TrackNumber><PicUrl></PicUrl>"
+        "<StreamType>playlist</StreamType><StreamId>playlists/PLab-12_x</StreamId>"
+        "<ShowName>Focus &amp; Flow</ShowName><Quality>182</Quality></ListInfo></PlayList>";
+    FuriString* queue = furi_string_alloc();
+
+    bool success = wiim_queue_youtube_music("playlists/PLab-12_x", "Focus & Flow", queue);
+    test_report(
+        test,
+        "WiiM: YouTube Music playlist queue",
+        success && (strcmp(furi_string_get_cstr(queue), expected) == 0),
+        furi_string_get_cstr(queue));
+
+    success = wiim_queue_youtube_music("artists/UC123", "Artist", queue);
+    test_report(
+        test,
+        "WiiM: YouTube Music artist queue plays top tracks",
+        success && (strstr(furi_string_get_cstr(queue), "/v1/artists/UC123:loadTopTracks?") != NULL) &&
+            (strstr(furi_string_get_cstr(queue), "<StreamType>artist</StreamType>") != NULL),
+        furi_string_get_cstr(queue));
+
+    test_report(
+        test,
+        "WiiM: YouTube Music resource checks",
+        wiim_queue_is_youtube_music_resource("playlists/LM") &&
+            wiim_queue_is_youtube_music_resource("albums/MPREb_x-1") &&
+            !wiim_queue_is_youtube_music_resource("playlists/") &&
+            !wiim_queue_is_youtube_music_resource("tracks/abc") &&
+            !wiim_queue_is_youtube_music_resource("playlists/a<b") &&
+            !wiim_queue_is_youtube_music_resource("playlists/a/b") &&
+            !wiim_queue_youtube_music("playlists/x", "bad\nname", queue) &&
+            !wiim_queue_youtube_music("playlists/x", "", queue),
+        "");
+
+    furi_string_reset(queue);
+    wiim_queue_cat_escaped(queue, "<a href='x'>\"&\"</a>");
+    test_report(
+        test,
+        "WiiM: XML escaping",
+        strcmp(furi_string_get_cstr(queue), "&lt;a href=&apos;x&apos;&gt;&quot;&amp;&quot;&lt;/a&gt;") ==
+            0,
+        furi_string_get_cstr(queue));
+
+    furi_string_free(queue);
+}
+
+static void test_wiim_discovery(TestContext* test) {
+    // "WiiM Amp\x01Ultra._linkplay._tcp.local" and its address, as one frame.
+    static const uint8_t ptr_amp[] = "\x0eWiiM Amp\x01Ultra\x09_linkplay\x04_tcp\x05local";
+    static const uint8_t ptr_other[] = "\x04Mini\x05_raop\x04_tcp\x05local";
+    static const uint8_t ptr_mini[] = "\x04Mini\x09_LinkPlay\x04_tcp\x05local";
+    static const uint8_t ptr_truncated[] = "\x30Short";
+    static const uint8_t a_amp[] = {192, 168, 86, 131};
+    static const uint8_t a_link_local[] = {169, 254, 1, 2};
+    static const uint8_t a_mini[] = {192, 168, 86, 140};
+    static WiimDiscovery discovery;
+
+    wiim_discovery_reset(&discovery);
+
+    // Frame 1: the Amp, link-local address first.
+    wiim_discovery_add_record(&discovery, WIIM_DISCOVERY_RECORD_PTR, ptr_amp, sizeof(ptr_amp), true, false);
+    wiim_discovery_add_record(&discovery, 33, (const uint8_t*)"\0\0\0\0\x01\xbb", 6, false, false);
+    wiim_discovery_add_record(
+        &discovery, WIIM_DISCOVERY_RECORD_A, a_link_local, sizeof(a_link_local), false, false);
+    wiim_discovery_add_record(&discovery, WIIM_DISCOVERY_RECORD_A, a_amp, sizeof(a_amp), false, true);
+    // Frame 2: the Amp again.
+    wiim_discovery_add_record(&discovery, WIIM_DISCOVERY_RECORD_PTR, ptr_amp, sizeof(ptr_amp), true, false);
+    wiim_discovery_add_record(&discovery, WIIM_DISCOVERY_RECORD_A, a_amp, sizeof(a_amp), false, true);
+    // Frame 3: another service of the Mini.
+    wiim_discovery_add_record(&discovery, WIIM_DISCOVERY_RECORD_PTR, ptr_other, sizeof(ptr_other), true, false);
+    wiim_discovery_add_record(&discovery, WIIM_DISCOVERY_RECORD_A, a_mini, sizeof(a_mini), false, true);
+    // Frame 4: a malformed name.
+    wiim_discovery_add_record(
+        &discovery, WIIM_DISCOVERY_RECORD_PTR, ptr_truncated, sizeof(ptr_truncated), true, false);
+    wiim_discovery_add_record(&discovery, WIIM_DISCOVERY_RECORD_A, a_mini, sizeof(a_mini), false, true);
+    // Frame 5: the Mini, address first, last record never flagged.
+    wiim_discovery_add_record(&discovery, WIIM_DISCOVERY_RECORD_A, a_mini, sizeof(a_mini), true, false);
+    wiim_discovery_add_record(&discovery, WIIM_DISCOVERY_RECORD_PTR, ptr_mini, sizeof(ptr_mini), false, false);
+    wiim_discovery_finish(&discovery);
+
+    char detail[160];
+    snprintf(
+        detail,
+        sizeof(detail),
+        "%zu: \"%s\" %s, \"%s\" %s",
+        discovery.count,
+        discovery.players[0].name,
+        discovery.players[0].host,
+        discovery.players[1].name,
+        discovery.players[1].host);
+    test_report(
+        test,
+        "WiiM: mDNS answers give name and address",
+        (discovery.count == 2) && (strcmp(discovery.players[0].name, "WiiM Amp?Ultra") == 0) &&
+            (strcmp(discovery.players[0].host, "192.168.86.131") == 0) &&
+            (strcmp(discovery.players[1].name, "Mini") == 0) &&
+            (strcmp(discovery.players[1].host, "192.168.86.140") == 0),
+        detail);
+
+    // A frame without an address gives nothing.
+    wiim_discovery_reset(&discovery);
+    wiim_discovery_add_record(&discovery, WIIM_DISCOVERY_RECORD_PTR, ptr_amp, sizeof(ptr_amp), true, true);
+    wiim_discovery_finish(&discovery);
+    test_report(test, "WiiM: mDNS answer without an address skipped", discovery.count == 0, "");
+}
+
 static void test_wiim_client(TestContext* test) {
     WiimClient* client = wiim_client_alloc(test->client, 0);
     WiimConfig config = {.scheme = WiimSchemeHttps};
@@ -470,6 +581,8 @@ int main(int argc, char** argv) {
     test_tofu_modes(&test);
     test_plain(&test);
     test_wiim_presets(&test);
+    test_wiim_queue(&test);
+    test_wiim_discovery(&test);
     test_wiim_client(&test);
 
     furi_string_free(test.error);

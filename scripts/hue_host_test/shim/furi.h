@@ -2,6 +2,7 @@
 #pragma once
 
 #include <assert.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -41,6 +42,7 @@ typedef struct FuriString FuriString;
 FuriString* furi_string_alloc(void);
 FuriString* furi_string_alloc_set_str(const char* str);
 FuriString* furi_string_alloc_printf(const char* format, ...);
+FuriString* furi_string_alloc_vprintf(const char* format, va_list args);
 void furi_string_free(FuriString* string);
 void furi_string_reset(FuriString* string);
 void furi_string_set(FuriString* string, FuriString* source);
@@ -56,6 +58,7 @@ FuriThreadId furi_thread_get_current_id(void);
 
 uint32_t furi_get_tick(void);
 uint32_t furi_ms_to_ticks(uint32_t ms);
+uint32_t furi_kernel_get_tick_frequency(void);
 
 #define MEMMGR_HEAP_UNKNOWN 0xFFFFFFFF
 size_t memmgr_get_free_heap(void);

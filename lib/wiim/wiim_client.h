@@ -8,7 +8,7 @@
  *   what that pin does and does not protect) or plain HTTP on 80 on older
  *   firmware. Used for presets (`MCUKeyShortClick:N`) and `getStatusEx`;
  * - UPnP SOAP over plain HTTP on port 59152 (some builds use 49152), used for
- *   play, pause, volume, transport state and the preset list.
+ *   play, pause, volume, transport state, the preset list and play queues.
  *
  * Port 4443, which needs LinkPlay's client certificate, is not used.
  *
@@ -20,6 +20,7 @@
 
 #include "wiim_config.h"
 #include "wiim_presets.h"
+#include "wiim_queue.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,6 +32,14 @@ extern "C" {
 
 /** Opaque client instance. */
 typedef struct WiimClient WiimClient;
+
+/**
+ * @brief Called before and after each network request.
+ *
+ * @param[in] message zero-terminated one-line description, valid only during the call
+ * @param[in,out] context user context
+ */
+typedef void (*WiimClientProgressCallback)(const char* message, void* context);
 
 /** UPnP services of the player. */
 typedef enum {
@@ -55,6 +64,20 @@ WiimClient* wiim_client_alloc(LanHttp* http, uint32_t timeout_ms);
  * @param[in,out] instance pointer to the instance
  */
 void wiim_client_free(WiimClient* instance);
+
+/**
+ * @brief Report each network request as it starts and ends.
+ *
+ * The callback runs in the calling thread, inside the client's calls.
+ *
+ * @param[in,out] instance pointer to the instance
+ * @param[in] callback callback, or @c NULL to stop reporting
+ * @param[in,out] context context passed to @p callback
+ */
+void wiim_client_set_progress_callback(
+    WiimClient* instance,
+    WiimClientProgressCallback callback,
+    void* context);
 
 /**
  * @brief Find how a player at @p host answers and record it.
@@ -154,6 +177,27 @@ bool wiim_client_get_presets(
     WiimPresetsCallback callback,
     void* context,
     uint32_t* out_max_number);
+
+/**
+ * @brief Replace the queue with a YouTube Music album, playlist or artist and start it.
+ *
+ * Sends PlayQueue CreateQueue with the queue from wiim_queue_youtube_music(),
+ * then PlayQueue PlayQueueWithIndex for its first track. The player loads the
+ * tracks itself, so it must be signed in to YouTube Music.
+ *
+ * @param[in,out] instance pointer to the instance
+ * @param[in,out] config stored settings, see wiim_client_upnp()
+ * @param[in] resource e.g. `playlists/PL…`, `albums/MPREb_…`, `artists/UC…`
+ *                     or `playlists/LM` (liked music)
+ * @param[in] name queue name the player shows
+ * @returns @c true if the player accepted both actions; a player that is not
+ *          signed in may still accept them and then not play
+ */
+bool wiim_client_play_youtube_music(
+    WiimClient* instance,
+    WiimConfig* config,
+    const char* resource,
+    const char* name);
 
 /**
  * @brief Read the transport state (AVTransport GetTransportInfo).

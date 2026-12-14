@@ -96,6 +96,34 @@
             />
           </UButton>
         </div>
+
+        <div
+          v-if="roomStore.isAvailable"
+          class="overflow-hidden bg-accented/25 dark:bg-elevated/75"
+        >
+          <UButton
+            data-id="settings-section-room-devices-open"
+            variant="ghost"
+            color="neutral"
+            trailing-icon="i-bi-chevron-right"
+            class="w-full gap-2 rounded-none p-4 text-left text-base font-normal"
+            :ui="{ trailingIcon: 'size-6 text-muted' }"
+            @click="emit('openRoomDevices')"
+          >
+            <span class="flex min-w-0 grow flex-col gap-1">
+              <span class="flex items-center gap-2">
+                <TabSettingsRoomSymbol
+                  icon="lamp"
+                  class="h-6 w-5"
+                />
+                <span class="truncate">Room devices</span>
+              </span>
+              <span class="text-sm text-muted">
+                {{ roomDevicesText }}
+              </span>
+            </span>
+          </UButton>
+        </div>
       </div>
     </template>
   </SectionCard>
@@ -204,6 +232,7 @@ import { drawQrCodeOnCanvas } from '../../../util/qrCode';
 
 const emit = defineEmits<{
   openHomeAssistant: [];
+  openRoomDevices: [];
 }>();
 
 const REBOOT_TIMEOUT_MS = 60_000;
@@ -211,7 +240,18 @@ let rebootTimeout: ReturnType<typeof setTimeout> | null = null;
 
 const matterStore = useMatterStore();
 const accessTokensStore = useAccessTokensStore();
+const roomStore = useRoomStore();
 const colorMode = useColorMode();
+
+// "Bed, Door and 2 more: 9 devices"
+const roomDevicesText = computed(() => {
+  const used = roomStore.editableIcons.filter(icon => (roomStore.symbols[icon.id]?.length || 0) > 0);
+  if (!used.length) {
+    return 'What the room screen controls';
+  }
+  const names = used.length <= 3 ? used.map(icon => icon.label).join(', ') : `${used.slice(0, 2).map(icon => icon.label).join(', ')} and ${used.length - 2} more`;
+  return `${names} · ${roomStore.deviceCount} ${roomStore.deviceCount === 1 ? 'device' : 'devices'}`;
+});
 const appConfig = useAppConfig();
 
 const matterQrCanvasRef = useTemplateRef<HTMLCanvasElement>('matterQrCanvasRef');
@@ -265,7 +305,8 @@ async function init () {
 
   await Promise.all([
     matterStore.fetchMatterCommissioning(),
-    accessTokensStore.fetchTokens()
+    accessTokensStore.fetchTokens(),
+    roomStore.fetchRoom()
   ]);
 }
 
